@@ -1,3 +1,5 @@
+# pyright: standard
+
 """OpenAI-compatible API provider with retry/fallback and tool calling support.
 
 Per-provider quirks (attribution headers, model-prefix policy, reasoning
@@ -138,6 +140,7 @@ class LLMProvider(OpenAICompatibleProvider):
         tools: list[dict],
         temperature: float | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """Make an LLM call with tool/function calling and retries.
 
@@ -161,7 +164,9 @@ class LLMProvider(OpenAICompatibleProvider):
             # forced choice fall back to "auto" (handled on the 400 below).
             "tool_choice": "auto" if api_model in self._no_forced_tool_choice else forced_choice,
             "temperature": temperature if temperature is not None else self.config.temperature,
-            self._max_tokens_field(): self.config.max_tokens,
+            self._max_tokens_field(): (
+                max_tokens if max_tokens is not None else self.config.max_tokens
+            ),
         }
         self._cap_output_budget(body)
         self._apply_reasoning(body)
