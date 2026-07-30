@@ -1,3 +1,5 @@
+# pyright: standard
+
 """Click CLI for Mira."""
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from mira import __version__
 from mira.config import load_config
 from mira.core.engine import ReviewEngine
 from mira.exceptions import MiraError
-from mira.llm import create_llm
+from mira.llm.review_factory import create_review_llms
 from mira.models import ReviewResult, Severity
 
 
@@ -199,10 +201,7 @@ def review(
     except MiraError as e:
         raise click.ClickException(str(e)) from e
 
-    from mira.dashboard.models_config import llm_config_for
-
-    llm = create_llm(llm_config_for("review", config.llm))
-    indexing_llm = create_llm(llm_config_for("indexing", config.llm))
+    llm, indexing_llm = create_review_llms(config)
     security_llm = create_llm(llm_config_for("security", config.llm))
 
     git_token = token or github_token
@@ -247,7 +246,8 @@ def review(
             diff_text = sys.stdin.read()
             result = asyncio.run(engine.review_diff(diff_text))
         else:
-            result = asyncio.run(engine.review_pr(pr_url))  # type: ignore[arg-type]
+            assert pr_url is not None
+            result = asyncio.run(engine.review_pr(pr_url))
     except MiraError as e:
         raise click.ClickException(str(e)) from e
 
@@ -401,7 +401,7 @@ def serve(
 
     if config_path:
         try:
-            set_global_defaults(config_path)
+            _ = set_global_defaults(config_path)
             click.echo(f"Loaded deployment config: {config_path}")
         except Exception as exc:
             raise click.ClickException(f"Invalid --config file: {exc}") from exc
@@ -424,8 +424,7 @@ def serve(
     bitbucket_auth = None
 
     if github_configured:
-        assert private_key is not None
-        assert app_id is not None
+        assert app_id is not None and private_key is not None
         if private_key.startswith("@"):
             key_path = private_key[1:]
             try:

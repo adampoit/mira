@@ -81,3 +81,7 @@ scripts/evaluate_snapshots.py
 scripts/replay_review.py
 scripts/replay_verification.py
 scripts/score_snapshots.py
+
+
+# Pi worker
+integrations/mira-pi-worker/node_modules/
