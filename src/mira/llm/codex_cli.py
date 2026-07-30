@@ -302,7 +302,9 @@ class CodexCLIProvider:
         tools: list[dict],
         temperature: float | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
+        del max_tokens
         prompt = self._tool_prompt(messages, tools, force_tool=force_tool)
         raw = await self._run_codex(prompt)
         self.total_prompt_tokens += self.count_tokens(prompt)

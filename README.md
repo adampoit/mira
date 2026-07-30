@@ -55,7 +55,7 @@ Most AI reviewers are SaaS: your diffs (and often the full surrounding code) lea
   - **Review-health page**: stale/waiting PRs, a reviewer-responsiveness leaderboard, throughput trends, and rubber-stamp detection (approvals with no substantive review) — plus per-contributor analytics with a year-long heatmap and Mira's review-quality signal.
   - **Coming soon, change-frequency heatmaps**: surface the files that bug fixes keep landing on so you can target review attention.
 
-If your engineering team needs answers like *"which of our repos are exposed to this CVE?"* or *"what's the blast radius of changing this function?"*, those questions stop being multi-day investigations and start being one-click dashboard pages.
+If your engineering team needs answers like _"which of our repos are exposed to this CVE?"_ or _"what's the blast radius of changing this function?"_, those questions stop being multi-day investigations and start being one-click dashboard pages.
 
 ## Benchmark
 
@@ -189,11 +189,23 @@ and isolate the Mira container from unrelated host files and services.
 ```yaml
 # .mira.yaml — optional per-repo override
 filter:
-  confidence_threshold: 0.5  # noisier repo → lower bar
+  confidence_threshold: 0.5 # noisier repo → lower bar
   max_comments: 10
 ```
 
 → Full schema and every key: [Configuration docs](https://docs.miracode.ai/configuration).
+
+### Pi agent reviews (opt-in)
+
+Set `review.engine: pi_agent` to execute each of Mira's existing LLM calls as an isolated Pi agent session. Mira still owns the review pipeline, parsing, filtering, and posting. The default `pipeline` engine has no Node.js or Pi dependency, and Pi failures never fall back silently to the native provider.
+
+The Docker image installs the worker automatically. For other deployments, run `npm ci --omit=dev` in `integrations/mira-pi-worker/` and set `MIRA_PI_WORKER` to its `worker.js` path. The worker currently uses Pi's OpenCode Go provider and requires `OPENCODE_API_KEY`.
+
+Pi uses Mira's resolved review and indexing models (`llm.review_model` and `llm.indexing_model`, each falling back to `llm.model`). The selected model IDs must be available from OpenCode Go; Mira removes the catalog provider prefix before looking them up. `llm.review_reasoning_effort` controls Pi's review thinking level, while indexing runs with thinking off.
+
+- `MIRA_PI_WORKER`: worker executable (default: `mira-pi-worker`)
+- `MIRA_PI_TIMEOUT_SECONDS`: per-pass timeout (default: `900`)
+- `MIRA_PI_SESSION_DIR`: persistent Pi session directory (defaults to temporary storage)
 
 ## Development
 

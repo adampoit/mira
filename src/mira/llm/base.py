@@ -1,3 +1,5 @@
+# pyright: standard
+
 """Provider protocol — the interface that all LLM backends must satisfy."""
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from mira.config import LLMConfig
 from mira.exceptions import LLMError, NonRetriableLLMError, StructuredOutputError
 from mira.llm import provider_profiles as profiles
 from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL, SUBMIT_WALKTHROUGH_TOOL
+from mira.models import PRInfo
 
 logger = logging.getLogger(__name__)
 
@@ -29,8 +32,8 @@ class LLMProviderProtocol(Protocol):
         supports_tool_calling: Provider supports function/tool calling.
     """
 
-    supports_json_mode: bool
-    supports_tool_calling: bool
+    supports_json_mode: ClassVar[bool]
+    supports_tool_calling: ClassVar[bool]
 
     total_prompt_tokens: int
     total_completion_tokens: int
@@ -49,6 +52,7 @@ class LLMProviderProtocol(Protocol):
         tools: list[dict],
         temperature: float | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str: ...
 
     async def complete_agentic(
@@ -424,6 +428,7 @@ class OpenAICompatibleProvider:
         tools: list[dict],
         temperature: float | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         raise NotImplementedError
 
@@ -489,6 +494,7 @@ class OpenAICompatibleProvider:
         tools: list[dict],
         temperature: float | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         """Complete a prompt using tool calling for structured output.
 
@@ -504,6 +510,7 @@ class OpenAICompatibleProvider:
                 tools,
                 temperature=temperature,
                 force_tool=force_tool,
+                **({"max_tokens": max_tokens} if max_tokens is not None else {}),
             )
         except NonRetriableLLMError:
             raise
@@ -522,6 +529,7 @@ class OpenAICompatibleProvider:
                         tools,
                         temperature=temperature,
                         force_tool=force_tool,
+                        **({"max_tokens": max_tokens} if max_tokens is not None else {}),
                     )
                 except Exception as fallback_err:
                     if isinstance(primary_err, StructuredOutputError) or isinstance(
@@ -602,3 +610,32 @@ class OpenAICompatibleProvider:
             "completion_tokens": self.total_completion_tokens,
             "total_tokens": self.total_prompt_tokens + self.total_completion_tokens,
         }
+
+
+@runtime_checkable
+class NativeAgentLoopProvider(Protocol):
+    """Provider whose ``review`` method owns the complete tool-use loop."""
+
+    owns_agentic_loop: bool
+
+
+class RepositoryProvider(Protocol):
+    """Read-only repository operations exposed to an agentic LLM provider."""
+
+    async def get_repo_tree(self, pr_info: PRInfo, ref: str) -> list[str]: ...
+
+    async def get_file_content(self, pr_info: PRInfo, path: str, ref: str) -> str: ...
+
+
+@runtime_checkable
+class SnapshotRepositoryProvider(Protocol):
+    """Optional bulk repository access used to make agent search efficient."""
+
+    async def get_repo_snapshot(self, pr_info: PRInfo, ref: str) -> dict[str, str] | None: ...
+
+
+@runtime_checkable
+class RepositoryAwareProvider(Protocol):
+    """Optional capability for providers that expose repository tools."""
+
+    async def bind_repository(self, provider: RepositoryProvider, pr_info: PRInfo) -> None: ...

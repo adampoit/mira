@@ -1,3 +1,5 @@
+# pyright: standard
+
 """Review passes that run alongside the main chunked review.
 
 Each pass takes an `LLMProviderProtocol` and the input it needs; none touches the
@@ -12,6 +14,7 @@ import json as _json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Protocol
 
 from mira.analysis.severity import mentions_security
 from mira.config import load_config
@@ -323,10 +326,14 @@ async def _force_and_finish(
     )
 
 
+class AgenticToolExecutor(Protocol):
+    async def execute(self, name: str, args: dict) -> str: ...
+
+
 async def agentic_review_loop(
     llm: LLMProviderProtocol,
     messages: list[dict],
-    executor: object,
+    executor: AgenticToolExecutor,
     max_hops: int = DEFAULT_AGENTIC_MAX_HOPS,
     second_look: bool = False,
 ) -> AgenticLoopResult:
@@ -1038,7 +1045,7 @@ async def self_critique(
             temperature=0.0,
         )
         data = loads_lenient(raw) if raw else {}
-        if data is None:
+        if not isinstance(data, dict):
             data = {}
     except Exception as exc:
         logger.warning("Self-critique LLM call failed: %s. Keeping all drafts.", exc)
