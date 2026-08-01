@@ -126,6 +126,7 @@ async def handle_merge_request(payload: dict[str, Any], auth: PlatformAuth, bot_
             bot_name,
             platform="gitlab",
             pr_title=attrs.get("title", "") or "",
+            auth_scope="configured",
         )
     except Exception:
         logger.exception("Error handling GitLab merge_request event for %s/%s!%s", owner, repo, iid)
@@ -322,6 +323,7 @@ async def handle_gitlab_note(payload: dict[str, Any], auth: PlatformAuth, bot_na
             bot_name,
             platform="gitlab",
             user_id=actor_id,
+            auth_scope="configured",
         )
     except Exception:
         logger.exception("Error handling GitLab note on %s/%s!%s", owner, repo, iid)
