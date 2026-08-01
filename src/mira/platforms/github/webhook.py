@@ -608,6 +608,7 @@ async def handle_pull_request(
             is_private,
             bot_name,
             pr_title=pr.get("title", ""),
+            auth_scope=f"installation:{installation_id}",
         )
     except Exception as exc:
         logger.exception("Error handling pull_request event")
@@ -652,6 +653,7 @@ async def handle_comment(
             bot_name,
             pr_title=payload["issue"].get("title", ""),
             user_id=payload["comment"]["user"].get("id"),
+            auth_scope=f"installation:{installation_id}",
         )
     except Exception:
         logger.exception("Error handling comment event")
