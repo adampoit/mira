@@ -15,6 +15,7 @@ from mira.config import MiraConfig, ReviewConfig
 from mira.llm.base import NativeAgentLoopProvider, RepositoryAwareProvider
 from mira.llm.pi_provider import PiLLMProvider
 from mira.llm.review_factory import create_review_llms
+from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL, SUBMIT_WALKTHROUGH_TOOL
 from mira.models import PRInfo
 
 
@@ -97,6 +98,18 @@ async def test_pi_worker_returns_structured_output(fake_worker: Path) -> None:
 
     assert json.loads(result) == {"summary": "ok"}
     assert provider.usage == {"input_tokens": 7, "output_tokens": 4, "total_tokens": 11}
+
+
+@pytest.mark.asyncio
+async def test_pi_worker_honors_forced_result_tool(fake_worker: Path) -> None:
+    _ = (fake_worker.parent / "scenario").write_text("request")
+    provider = _pi_provider()
+    result = await provider.complete_with_tools(
+        [{"role": "user", "content": "review"}],
+        [SUBMIT_WALKTHROUGH_TOOL, SUBMIT_REVIEW_TOOL],
+        force_tool="submit_review",
+    )
+    assert json.loads(result)["result_tool"] == "submit_review"
 
 
 @pytest.mark.asyncio
