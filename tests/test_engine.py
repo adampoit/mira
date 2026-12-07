@@ -1620,6 +1620,7 @@ class TestThreadResolution:
         llm.walkthrough = AsyncMock(
             return_value=json.dumps({"summary": "walkthrough", "change_groups": []})
         )
+        llm.complete_with_tools = AsyncMock(return_value=sample_llm_response_text)
         llm.review = AsyncMock(return_value=sample_llm_response_text)
         llm.complete_agentic = AsyncMock(return_value={"content": "", "tool_calls": []})
 
