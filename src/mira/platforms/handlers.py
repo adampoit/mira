@@ -24,9 +24,9 @@ from mira.llm import create_llm
 from mira.llm.prompts.review import build_conversation_prompt
 from mira.llm.tool_schemas import SUBMIT_THREAD_REPLY_TOOL
 from mira.llm.utils import strip_code_fences, strip_think_blocks
+from mira.models import PRInfo, ReviewComment, ReviewResult
 from mira.platforms.command_policy import is_command_allowed
 from mira.platforms.mentions import strip_mentions
-from mira.models import PRInfo, ReviewComment, ReviewResult
 
 logger = logging.getLogger(__name__)
 
