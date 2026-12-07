@@ -291,7 +291,6 @@ async def test_handle_comment_review_keyword(
     mock_engine = AsyncMock()
     mock_engine.review_pr = AsyncMock(return_value=ReviewResult(summary="ok"))
     mock_engine_cls.return_value = mock_engine
-    mock_provider_cls.return_value = AsyncMock()
 
     payload = _make_comment_payload("@mira-bot review")
     await handle_comment(payload, mock_app_auth, "mira-bot")
