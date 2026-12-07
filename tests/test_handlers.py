@@ -283,6 +283,7 @@ async def test_handle_comment_review_keyword(
     mock_provider_cls: MagicMock,
     mock_engine_cls: MagicMock,
     mock_app_auth: AsyncMock,
+    mock_pr_info: PRInfo,
 ) -> None:
     """'review' keyword triggers full review_pr."""
     mock_config.return_value = MiraConfig()
@@ -291,10 +292,13 @@ async def test_handle_comment_review_keyword(
     mock_engine = AsyncMock()
     mock_engine.review_pr = AsyncMock(return_value=ReviewResult(summary="ok"))
     mock_engine_cls.return_value = mock_engine
+    mock_provider_cls.return_value.get_pr_info = AsyncMock(return_value=mock_pr_info)
+    mock_provider_cls.return_value.create_review_check = AsyncMock(return_value=None)
 
     payload = _make_comment_payload("@mira-bot review")
     await handle_comment(payload, mock_app_auth, "mira-bot")
 
+    mock_provider_cls.return_value.create_review_check.assert_awaited_once_with(mock_pr_info)
     mock_engine.review_pr.assert_awaited_once()
 
 
