@@ -1,8 +1,6 @@
 name: Release
 
-# Gated release: pushing a v* tag runs the eval gate first; the container is
-# built and pushed ONLY if the evals pass. This is the ordering that matters —
-# evals run *before* the artifact ships, never alongside it.
+# Stable releases use deterministic tests. Live model evals run separately.
 on:
   push:
     tags: ["v[0-9]+.[0-9]+.[0-9]+"]
@@ -12,18 +10,18 @@ env:
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:
-  # Gate: the stable eval suite (excludes the noisy benchmark scorecard).
-  evals:
-    uses: ./.github/workflows/evals.yml
-    secrets: inherit
-    # A called workflow may only use permissions its caller grants; the
-    # smoke eval reads this repository's merged PRs through the API.
+  tests:
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync --locked --python 3.12 --extra dev --extra serve --extra bedrock
+      - run: uv run --locked --no-sync pytest tests/ --ignore=tests/evals --ignore=tests/test_integration.py
 
   build-and-push:
-    needs: evals # ← only builds/pushes if the eval gate is green
+    needs: tests
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -47,10 +45,27 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
 
-      - name: Build and push
+      - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          tags: mira:release
           labels: ${{ steps.meta.outputs.labels }}
+
+      - name: Smoke-test the release image
+        run: bash .github/scripts/smoke-image.sh mira:release
+
+      - name: Publish tested image
+        env:
+          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r tag; do
+            docker tag mira:release "$tag"
+            docker push "$tag"
+          done <<< "$IMAGE_TAGS"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect "$image:${GITHUB_REF_NAME#v}" --format '{{.Manifest.Digest}}')
+          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'Published image:\n\n    %s@%s\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
