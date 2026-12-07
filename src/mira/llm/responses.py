@@ -300,9 +300,7 @@ class ResponsesProvider(OpenAICompatibleProvider):
             "tools": [_responses_tool(t) for t in tools],
             "tool_choice": "auto" if api_model in self._no_forced_tool_choice else forced_choice,
             "temperature": temperature if temperature is not None else self.config.temperature,
-            "max_output_tokens": (
-                max_tokens if max_tokens is not None else self.config.max_tokens
-            ),
+            "max_output_tokens": (max_tokens if max_tokens is not None else self.config.max_tokens),
         }
         self._apply_reasoning(body, protocol="responses")
 

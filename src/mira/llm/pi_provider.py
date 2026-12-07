@@ -308,7 +308,9 @@ class PiLLMProvider:
     ) -> str:
         del temperature, max_tokens
         if force_tool is not None:
-            tools = [tool for tool in tools if (tool.get("function") or {}).get("name") == force_tool]
+            tools = [
+                tool for tool in tools if (tool.get("function") or {}).get("name") == force_tool
+            ]
         return await self._run(messages, self._result_tool(tools))
 
     async def complete_agentic(
