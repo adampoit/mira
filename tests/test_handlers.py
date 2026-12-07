@@ -416,7 +416,7 @@ async def test_handle_comment_denies_read_only_user(
 
 
 @patch("mira.platforms.github.webhook.create_provider")
-@patch("mira.platforms.handlers.create_llm")
+@patch("mira.platforms.handlers.create_review_llms")
 @patch("mira.platforms.handlers.load_config")
 async def test_handle_comment_allows_explicitly_allowlisted_user(
     mock_config: MagicMock,
@@ -429,7 +429,7 @@ async def test_handle_comment_allows_explicitly_allowlisted_user(
     mock_config.return_value = MiraConfig(commands=CommandsConfig(allowed_users=["alice"]))
     mock_llm = AsyncMock()
     mock_llm.complete = AsyncMock(return_value="Because of the nested loop.")
-    mock_llm_cls.return_value = mock_llm
+    mock_llm_cls.return_value = (mock_llm, AsyncMock())
 
     mock_provider = AsyncMock()
     mock_provider.get_pr_info = AsyncMock(return_value=mock_pr_info)
