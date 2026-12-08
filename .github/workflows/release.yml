@@ -22,6 +22,7 @@ jobs:
 
   build-and-push:
     needs: tests
+    concurrency: stable-image-publication
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -41,9 +42,7 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
+          tags: type=semver,pattern={{version}}
 
       - name: Build image
         uses: docker/build-push-action@v7
@@ -58,14 +57,5 @@ jobs:
 
       - name: Publish tested image
         env:
-          IMAGE_TAGS: ${{ steps.meta.outputs.tags }}
-        run: |
-          set -euo pipefail
-          while IFS= read -r tag; do
-            docker tag mira:release "$tag"
-            docker push "$tag"
-          done <<< "$IMAGE_TAGS"
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          digest=$(docker buildx imagetools inspect "$image:${GITHUB_REF_NAME#v}" --format '{{.Manifest.Digest}}')
-          [[ $digest =~ ^sha256:[a-f0-9]{64}$ ]]
-          printf 'Published image:\n\n    %s@%s\n' "$image" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          VERSION_REF: ${{ steps.meta.outputs.tags }}
+        run: bash .github/scripts/publish-stable-image.sh mira:release "$VERSION_REF"
