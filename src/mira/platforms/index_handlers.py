@@ -10,7 +10,6 @@ from typing import cast
 from mira.config import load_config
 from mira.index.indexer import index_diff, index_repo
 from mira.index.store import IndexStore
-from mira.llm import create_llm
 from mira.platforms.fetch import RepoFetcher
 
 logger = logging.getLogger(__name__)
@@ -41,9 +40,6 @@ async def run_incremental_index(
     """
     app_db = _get_app_db()
     config = load_config()
-    from mira.dashboard.models_config import llm_config_for
-
-    llm = create_llm(llm_config_for("indexing", config.llm))
     store = cast(IndexStore, IndexStore.open(owner, repo, platform=platform))
 
     total_affected = len(changed_paths) + len(removed_paths)
@@ -61,7 +57,6 @@ async def run_incremental_index(
                 repo=repo,
                 config=config,
                 store=store,
-                llm=llm,
                 branch=default_branch,
                 fetcher=fetcher,
             )
@@ -71,7 +66,6 @@ async def run_incremental_index(
                 repo=repo,
                 config=config,
                 store=store,
-                llm=llm,
                 changed_paths=changed_paths,
                 removed_paths=removed_paths,
                 branch=default_branch,

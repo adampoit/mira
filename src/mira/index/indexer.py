@@ -21,6 +21,7 @@ from mira.core.file_types import is_indexable_path, language_from_path
 from mira.index.manifests import is_manifest, parse_manifest
 from mira.index.store import DirectorySummary, ExternalRef, FileSummary, IndexStore, SymbolInfo
 from mira.llm import create_llm
+from mira.llm.base import LLMProviderProtocol
 from mira.llm.tool_schemas import (
     SUBMIT_DIRECTORY_SUMMARIES_TOOL,
     SUBMIT_DIRECTORY_SUMMARY_TOOL,
@@ -301,6 +302,18 @@ def _build_file_summary(path: str, content: str, file_data: dict[str, Any]) -> F
     )
 
 
+def create_indexing_llm(config: MiraConfig) -> LLMProviderProtocol:
+    """Resolve the indexing model using the deployment's configured engine."""
+    from mira.dashboard.models_config import llm_config_for
+
+    indexing_config = llm_config_for("indexing", config.llm)
+    if config.review.engine == "pi_agent":
+        from mira.llm.pi_provider import PiLLMProvider
+
+        return PiLLMProvider(model=indexing_config.model, thinking_level="off")
+    return create_llm(indexing_config)
+
+
 async def _summarize_batch(
     files: list[tuple[str, str]],  # (path, content)
     llm: Any,
@@ -329,7 +342,13 @@ async def _summarize_batch(
             # (`finish_reason: length` in OpenRouter logs).
             from mira.llm.registry import max_output_tokens
 
-            cap = min(max_output_tokens(llm.config.model, default=16384), 32768)
+            # Pi manages its own output budget and doesn't expose LLMConfig.
+            provider_config = getattr(llm, "config", None)
+            cap = (
+                min(max_output_tokens(provider_config.model, default=16384), 32768)
+                if provider_config is not None
+                else None
+            )
             raw = await llm.complete_with_tools(
                 messages,
                 tools=[SUBMIT_FILE_SUMMARIES_TOOL],
@@ -382,9 +401,7 @@ async def index_repo(
     if config is None:
         config = load_config()
     if llm is None:
-        from mira.dashboard.models_config import llm_config_for
-
-        llm = create_llm(llm_config_for("indexing", config.llm))
+        llm = create_indexing_llm(config)
     if store is None:
         store = cast(IndexStore, IndexStore.open(owner, repo))
     # Back-compat: callers that pass a raw GitHub token get a GitHub fetcher.
@@ -886,9 +903,7 @@ async def index_diff(
     if config is None:
         config = load_config()
     if llm is None:
-        from mira.dashboard.models_config import llm_config_for
-
-        llm = create_llm(llm_config_for("indexing", config.llm))
+        llm = create_indexing_llm(config)
     if store is None:
         store = cast(IndexStore, IndexStore.open(owner, repo))
     if fetcher is None:

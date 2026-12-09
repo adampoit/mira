@@ -87,7 +87,10 @@ async def test_initial_indexing_setup_failure_marks_repos_failed(
     db.set_repo_index_mode("grp", "proj", "full", platform="gitlab")
     db.set_repo_status("grp", "proj", "indexing", platform="gitlab")
 
-    with patch("mira.llm.create_llm", side_effect=RuntimeError("bad indexing model")):
+    with patch(
+        "mira.index.indexer.create_indexing_llm",
+        side_effect=RuntimeError("bad indexing model"),
+    ):
         await api._run_initial_indexing("full")
 
     repo = db.get_repo("grp", "proj", platform="gitlab")
