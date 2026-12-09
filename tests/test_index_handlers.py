@@ -16,15 +16,11 @@ async def test_incremental_index_persists_failure(monkeypatch: pytest.MonkeyPatc
     store.all_paths.return_value = {"src/existing.py", "src/updated.py"}
     failure = RuntimeError("indexing model unavailable")
 
-    def fake_create_llm(_config: object) -> MagicMock:
-        return MagicMock()
-
     def fake_open_store(*_args: object, **_kwargs: object) -> MagicMock:
         return store
 
     monkeypatch.setattr(index_handlers, "_get_app_db", lambda: app_db)
     monkeypatch.setattr(index_handlers, "load_config", MiraConfig)
-    monkeypatch.setattr(index_handlers, "create_llm", fake_create_llm)
     monkeypatch.setattr(IndexStore, "open", fake_open_store)
     monkeypatch.setattr(index_handlers, "index_diff", AsyncMock(side_effect=failure))
 
@@ -57,15 +53,11 @@ async def test_incremental_index_records_total_files_when_no_files_need_summarie
     store = MagicMock()
     store.all_paths.return_value = {"src/a.py", "src/b.py", "src/c.py"}
 
-    def fake_create_llm(_config: object) -> MagicMock:
-        return MagicMock()
-
     def fake_open_store(*_args: object, **_kwargs: object) -> MagicMock:
         return store
 
     monkeypatch.setattr(index_handlers, "_get_app_db", lambda: app_db)
     monkeypatch.setattr(index_handlers, "load_config", MiraConfig)
-    monkeypatch.setattr(index_handlers, "create_llm", fake_create_llm)
     monkeypatch.setattr(IndexStore, "open", fake_open_store)
     monkeypatch.setattr(index_handlers, "index_diff", AsyncMock(return_value=0))
 
