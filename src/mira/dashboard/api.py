@@ -516,14 +516,12 @@ async def _run_initial_indexing(default_mode: str) -> None:
     bitbucket_token = os.environ.get("MIRA_BITBUCKET_TOKEN", "")
 
     from mira.config import load_config
-    from mira.dashboard.models_config import llm_config_for
-    from mira.index.indexer import index_repo
-    from mira.llm import create_llm
+    from mira.index.indexer import create_indexing_llm, index_repo
     from mira.platforms.fetch import EmptyRepoError, make_fetcher
 
     try:
         config = load_config()
-        llm = create_llm(llm_config_for("indexing", config.llm))
+        llm = create_indexing_llm(config)
     except Exception as exc:
         # Runs as a fire-and-forget task: without this, the error is lost and
         # every repo in the batch stays "indexing" until a restart.

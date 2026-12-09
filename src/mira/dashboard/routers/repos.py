@@ -458,14 +458,11 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
 
     from mira.config import load_config
     from mira.index.indexer import IndexingCancelled, index_repo
-    from mira.llm import create_llm
 
     async def _do_index() -> None:
         count = 0
         store = None
         try:
-            from mira.dashboard.models_config import llm_config_for
-
             tracker.start(full_name)
             _api._app_db.set_repo_status(
                 owner,
@@ -475,10 +472,6 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
                 platform=platform,
             )
             config = load_config()
-            # Use the configured indexing model — without this swap we'd
-            # silently fall back to the review model, which is slower and
-            # more expensive per token.
-            llm = create_llm(llm_config_for("indexing", config.llm))
             store = cast(IndexStore, IndexStore.open(owner, repo, platform=platform))
             count = await index_repo(
                 owner=owner,
@@ -486,7 +479,6 @@ async def trigger_index(owner: str, repo: str, request: Request, full: bool = Fa
                 fetcher=fetcher,
                 config=config,
                 store=store,
-                llm=llm,
                 full=full,
                 cancel_check=lambda: tracker.is_cancel_requested(full_name),
             )
