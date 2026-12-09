@@ -10,10 +10,17 @@ buildNpmPackage {
   version = "0.1.0";
   inherit src;
 
-  npmDepsHash = "sha256-GVT8bFRZs5h6PxukJw8Zm3Ae5mnYS18V4Ty5PhAzLlI=";
+  npmDepsHash = "sha256-ogWTdxhDci40/+Lwp3lzUiPJg5nHRcx8IVWAhpDI5c8=";
   npmDepsFetcherVersion = 2;
   dontNpmBuild = true;
   nativeBuildInputs = [makeWrapper];
+
+  doCheck = true;
+  checkPhase = ''
+    runHook preCheck
+    node --test worker.test.js
+    runHook postCheck
+  '';
 
   installPhase = ''
     runHook preInstall
