@@ -193,6 +193,8 @@ filter:
   max_comments: 10
 ```
 
+For standalone repository indexing (initial, manual, or push-triggered), `review.engine: pi_agent` selects Pi and runs the resolved indexing model with thinking off. The default `pipeline` engine keeps using the configured native provider.
+
 → Full schema and every key: [Configuration docs](https://docs.miracode.ai/configuration).
 
 ### Pi agent reviews (opt-in)
