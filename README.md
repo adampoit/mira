@@ -199,9 +199,9 @@ filter:
 
 Set `review.engine: pi_agent` to execute each of Mira's existing LLM calls as an isolated Pi agent session. Mira still owns the review pipeline, parsing, filtering, and posting. The default `pipeline` engine has no Node.js or Pi dependency, and Pi failures never fall back silently to the native provider.
 
-The Docker image installs the worker automatically. For other deployments, run `npm ci --omit=dev` in `integrations/mira-pi-worker/` and set `MIRA_PI_WORKER` to its `worker.js` path. The worker currently uses Pi's OpenCode Go provider and requires `OPENCODE_API_KEY`.
+The Docker image installs the worker automatically. For other deployments, use Node.js 22.19 or newer, run `npm ci --omit=dev` in `integrations/mira-pi-worker/`, and set `MIRA_PI_WORKER` to its `worker.js` path. The worker uses Pi's OpenCode Go provider and requires `OPENCODE_API_KEY`.
 
-Pi uses Mira's resolved review and indexing models (`llm.review_model` and `llm.indexing_model`, each falling back to `llm.model`). The selected model IDs must be available from OpenCode Go; Mira removes the catalog provider prefix before looking them up. `llm.review_reasoning_effort` controls Pi's review thinking level, while indexing runs with thinking off.
+Pi uses Mira's resolved review and indexing models (`llm.review_model` and `llm.indexing_model`, each falling back to `llm.model`). The selected model IDs must be in Pi's bundled OpenCode Go catalog; Mira removes the catalog provider prefix before looking them up. Pi 1.8.0 no longer lists `mimo-v2.5`. If you use it for indexing, update the config and any dashboard override to a supported model such as `hy4-flash` when upgrading. `llm.review_reasoning_effort` controls Pi's review thinking level, while indexing runs with thinking off.
 
 - `MIRA_PI_WORKER`: worker executable (default: `mira-pi-worker`)
 - `MIRA_PI_TIMEOUT_SECONDS`: per-pass timeout (default: `900`)
