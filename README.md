@@ -217,6 +217,10 @@ ruff check src/ tests/
 mypy src/mira/ --ignore-missing-imports
 ```
 
+### Fork container releases
+
+Dispatch the `Release` workflow on `main`, passing the full promoted commit SHA as `revision`. It runs the locked test suite, smoke-tests the built image, and publishes only `:stable`. The image's version matches `pyproject.toml` from the upstream base; its revision label and registry digest identify the exact fork build. Existing version tags are not changed.
+
 ## License
 
 Apache 2.0. See [LICENSE](LICENSE).

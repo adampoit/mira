@@ -1,24 +1,54 @@
 name: Release
 
-# Stable releases use deterministic tests. Live model evals run separately.
 on:
-  push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Full commit SHA of the promoted main revision to publish.
+        required: true
+        type: string
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_NAME: ${{ github.repository }}
+defaults:
+  run:
+    shell: bash
 
 jobs:
   tests:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
+      - name: Require the requested main revision
+        env:
+          EXPECTED_REVISION: ${{ inputs.revision }}
+        run: |
+          if [[ $GITHUB_REF != refs/heads/main || $GITHUB_SHA != "$EXPECTED_REVISION" ]]; then
+            echo '::error::Dispatch from main with its current full commit SHA.'
+            exit 1
+          fi
+
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
       - run: uv sync --locked --python 3.12 --extra dev --extra serve --extra bedrock
       - run: uv run --locked --no-sync pytest tests/ --ignore=tests/evals --ignore=tests/test_integration.py
+
+      - name: Read the Mira package version
+        id: version
+        run: |
+          uv run --locked --no-sync python - <<'PY'
+          import os
+          import re
+          import tomllib
+
+          with open("pyproject.toml", "rb") as project:
+              version = tomllib.load(project)["project"]["version"]
+          if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+              raise SystemExit(f"Expected a stable upstream version, got {version!r}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
+          PY
 
   build-and-push:
     needs: tests
@@ -30,32 +60,43 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Log in to Container Registry
-        uses: docker/login-action@v4.7.0
-        with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
-          tags: type=semver,pattern={{version}}
-
       - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .
           load: true
           tags: mira:release
-          labels: ${{ steps.meta.outputs.labels }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.tests.outputs.version }}
 
       - name: Smoke-test the release image
         run: bash .github/scripts/smoke-image.sh mira:release
 
-      - name: Publish tested image
+      - name: Verify the installed Mira version
         env:
-          VERSION_REF: ${{ steps.meta.outputs.tags }}
-        run: bash .github/scripts/publish-stable-image.sh mira:release "$VERSION_REF"
+          EXPECTED_VERSION: ${{ needs.tests.outputs.version }}
+        run: |
+          installed=$(docker run --rm --network none --entrypoint python mira:release \
+            -c 'from importlib.metadata import version; print(version("mira-reviewer"))')
+          if [[ $installed != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Image package version $installed does not match $EXPECTED_VERSION."
+            exit 1
+          fi
+
+      - name: Log in to Container Registry
+        uses: docker/login-action@v4.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish tested image to stable
+        run: |
+          current_main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ $current_main != "$GITHUB_SHA" ]]; then
+            echo '::error::main changed while the release ran. Dispatch a new release.'
+            exit 1
+          fi
+          bash .github/scripts/publish-stable-image.sh mira:release "ghcr.io/${GITHUB_REPOSITORY,,}:stable"
