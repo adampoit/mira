@@ -13,6 +13,7 @@ from httpx import ASGITransport, AsyncClient
 
 from mira.config import FilterConfig, MiraConfig, ReviewConfig
 from mira.platforms.github.auth import GitHubAppAuth
+from mira.platforms.github.webhook import handle_pull_request
 from mira.platforms.server import create_app
 
 WEBHOOK_SECRET = "test-secret-123"
@@ -571,3 +572,79 @@ async def test_comment_case_insensitive_review_dispatches(
     result = await _post(client, "issue_comment", payload)
     assert result["status"] == "processing"
     mock_handler.assert_awaited_once()
+
+
+@pytest.mark.parametrize("action", ["opened", "synchronize"])
+@pytest.mark.parametrize(
+    ("skip_self_authored", "status", "reviews"),
+    [(True, "ignored", 0), (False, "processing", 1)],
+)
+@patch("mira.platforms.github.webhook.handle_pr_review_meta", new_callable=AsyncMock)
+@patch("mira.platforms.github.webhook.load_config")
+@patch("mira.platforms.github.webhook.handle_pull_request", new_callable=AsyncMock)
+async def test_self_authored_pr_follows_setting(
+    mock_handler: AsyncMock,
+    mock_load_config,
+    mock_meta: AsyncMock,
+    client: AsyncClient,
+    skip_self_authored: bool,
+    status: str,
+    reviews: int,
+    action: str,
+) -> None:
+    mock_load_config.return_value = MiraConfig(
+        review=ReviewConfig(skip_self_authored=skip_self_authored)
+    )
+    payload = _make_pr_payload(action=action)
+    payload["sender"] = {"login": f"{BOT_NAME}[bot]"}
+    result = await _post(client, "pull_request", payload)
+    assert result["status"] == status
+    assert mock_handler.await_count == reviews
+    assert mock_meta.await_count == reviews
+
+
+@patch("mira.platforms.github.webhook.handle_pr_review_meta", new_callable=AsyncMock)
+@patch("mira.platforms.github.webhook.load_config")
+async def test_own_label_events_ignored_when_self_authored_reviewed(
+    mock_load_config, mock_meta: AsyncMock, client: AsyncClient
+) -> None:
+    mock_load_config.return_value = MiraConfig(review=ReviewConfig(skip_self_authored=False))
+    payload = _make_pr_payload(action="labeled")
+    payload["sender"] = {"login": f"{BOT_NAME}[bot]"}
+    result = await _post(client, "pull_request", payload)
+    assert result["status"] == "ignored"
+    mock_meta.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("message", "marker", "reviewed"),
+    [
+        ("Fix typo\n\n[skip review]", "[skip review]", False),
+        ("Fix typo [Skip Review]", "[skip review]", False),
+        ("Fix typo", "[skip review]", True),
+        ("Fix typo [skip review]", "", True),
+        ("Fix typo [no mira]", "[no mira]", False),
+        ("", "[skip review]", True),  # the commit could not be read
+    ],
+)
+@patch("mira.platforms.github.webhook._record_pr_contribution")
+@patch("mira.platforms.github.webhook.run_pr_review", new_callable=AsyncMock)
+@patch("mira.platforms.github.webhook.create_provider")
+@patch("mira.platforms.github.webhook.load_config")
+async def test_head_commit_marker_skips_automatic_review(
+    mock_load_config,
+    mock_create_provider,
+    mock_review: AsyncMock,
+    _mock_contribution,
+    app_auth: GitHubAppAuth,
+    message: str,
+    marker: str,
+    reviewed: bool,
+) -> None:
+    mock_load_config.return_value = MiraConfig(review=ReviewConfig(skip_commit_marker=marker))
+    provider = mock_create_provider.return_value
+    provider.get_commit_message = AsyncMock(return_value=message)
+    payload = _make_pr_payload()
+    payload["pull_request"]["head"] = {"sha": "abc123"}
+    await handle_pull_request(payload, app_auth, BOT_NAME)
+    assert mock_review.await_count == int(reviewed)

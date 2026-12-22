@@ -211,6 +211,10 @@ class BaseProvider(abc.ABC):
         """Reply to an existing line comment, threading it."""
         return
 
+    async def get_commit_message(self, owner: str, repo: str, sha: str) -> str:
+        """Full message of one commit (best-effort, "" on failure)."""
+        return ""
+
     async def get_comment_body(self, pr_info: PRInfo, comment_id: int) -> str:
         """Fetch a single comment/note body by id (best-effort, "" on failure)."""
         return ""

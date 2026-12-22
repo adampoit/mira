@@ -355,6 +355,17 @@ class ReviewConfig(BaseModel):
     # locally before pushing — only the final diff gets reviewed.
     review_on_synchronize: bool = True
 
+    # Ignore pull requests opened or pushed by Mira's own GitHub App. Disable
+    # when another tool opens pull requests through the same App; otherwise
+    # they are never reviewed. Applies to GitHub.
+    skip_self_authored: bool = True
+
+    # Skip the automatic review when the head commit's message contains this
+    # text (case-insensitive). `@bot_name review` still runs one, and the next
+    # push without the text is reviewed as usual. Set to "" to disable.
+    # Applies to GitHub.
+    skip_commit_marker: str = "[skip review]"
+
 
 class IndexConfig(BaseModel):
     # Concurrent LLM summarization batches per repo during indexing. The

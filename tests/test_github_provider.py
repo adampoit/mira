@@ -252,6 +252,25 @@ class TestGitHubRetry:
         assert call_count == 2
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status", "expected"), [(200, "Fix typo\n\n[skip review]"), (404, "")]
+    )
+    async def test_get_commit_message(self, status: int, expected: str):
+        """Returns the whole message, or "" when the commit cannot be read."""
+        provider = GitHubProvider("test-token")
+
+        async def _mock_get(self, url, **kwargs):
+            assert url.endswith("/repos/o/r/commits/abc123")
+            return httpx.Response(
+                status,
+                json={"commit": {"message": "Fix typo\n\n[skip review]"}},
+                request=httpx.Request("GET", url),
+            )
+
+        with patch.object(httpx.AsyncClient, "get", _mock_get):
+            assert await provider.get_commit_message("o", "r", "abc123") == expected
+
+    @pytest.mark.asyncio
     async def test_get_pr_diff_exhausts_retries(self):
         """get_pr_diff raises ProviderError after all retries fail."""
         provider = GitHubProvider.__new__(GitHubProvider)
