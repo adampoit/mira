@@ -457,7 +457,15 @@ async def dispatch_github_event(
     # ready/review_requested/...), independent of the review-trigger logic
     # below — so review-insights data stays current even for paused/ignored
     # PRs. Doesn't return; falls through to the review-trigger branches.
-    if event == "pull_request" and payload.get("sender", {}).get("login", "") != f"{bot_name}[bot]":
+    #
+    # With review.skip_self_authored off, another tool shares Mira's App, so its
+    # open/push/close events count. Other self-sent events (labels, description
+    # edits) are still Mira's own doing.
+    from_self = payload.get("sender", {}).get("login", "") == f"{bot_name}[bot]"
+    ignore_self = from_self and (
+        cfg.review.skip_self_authored or action not in _PR_ACTIONS | _PR_MERGE_ACTIONS
+    )
+    if event == "pull_request" and not ignore_self:
         background_tasks.add_task(handle_pr_review_meta, payload, app_auth, bot_name)
 
     # A human submitted a review — capture responsiveness + the review event.
@@ -471,15 +479,20 @@ async def dispatch_github_event(
         and action in _PR_MERGE_ACTIONS
         and payload.get("pull_request", {}).get("merged")
     ):
-        if payload.get("sender", {}).get("login", "") == f"{bot_name}[bot]":
+        if ignore_self:
             return "ignored"
         background_tasks.add_task(handle_pr_merged, payload, app_auth, bot_name)
         return "processing"
 
     if event == "pull_request" and action in _PR_ACTIONS:
         sender = payload.get("sender", {}).get("login", "")
-        if sender == f"{bot_name}[bot]":
-            logger.debug("Ignoring pull_request event from self (%s)", sender)
+        if ignore_self:
+            logger.info(
+                "PR %s#%s skipped — sent by Mira's own App (%s) and review.skip_self_authored is on",
+                payload.get("repository", {}).get("full_name", "?"),
+                payload.get("pull_request", {}).get("number", 0),
+                sender,
+            )
             return "ignored"
 
         # Opt out of per-push reviews: only open/reopen auto-review, later
@@ -598,6 +611,14 @@ async def handle_pull_request(
         # Record the authoring contribution before review so it lands even if
         # the review itself fails. Idempotent on every synchronize re-fire.
         _record_pr_contribution(payload, "pr_opened")
+
+        marker = load_config().review.skip_commit_marker
+        head_sha = (pr.get("head") or {}).get("sha", "")
+        if marker and head_sha:
+            message = await provider.get_commit_message(owner, repo, head_sha)
+            if marker.lower() in message.lower():
+                logger.info("PR %s skipped — %r in head commit %s", pr_url, marker, head_sha[:8])
+                return
 
         await run_pr_review(
             provider,
