@@ -107,6 +107,12 @@ review:
   context_lines: 3
   # Maximum diff size in characters
   max_diff_size: 50000
+  # Ignore GitHub PRs opened or pushed by Mira's own App. Set to false when
+  # another tool opens PRs through the same App, or they are never reviewed.
+  skip_self_authored: true
+  # Skip the automatic review when the head commit's message contains this text
+  # (GitHub, case-insensitive). "@bot review" still runs one. "" disables it.
+  skip_commit_marker: "[skip review]"
   # Only flag critical problems/bugs (false = also suggest improvements)
   focus_only_on_problems: false
   # Include a summary comment

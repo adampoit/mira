@@ -534,6 +534,12 @@ export function SettingsPage() {
                   "Review on every push",
                   "When enabled, Mira reviews every new commit pushed to a PR. Disable to only review on PR open or manual @bot_name review."
                 )}
+                {boolField(
+                  "review",
+                  "skip_self_authored",
+                  "Skip its own GitHub App's PRs",
+                  "Ignores GitHub PRs opened or pushed by Mira's own App. Disable if another tool opens PRs through the same App."
+                )}
                 {numField(
                   "review",
                   "max_concurrent_chunks",

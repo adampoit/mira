@@ -1254,6 +1254,24 @@ class GitHubProvider(BaseProvider):
         )
         return threads
 
+    async def get_commit_message(self, owner: str, repo: str, sha: str) -> str:
+        """Full message of one commit (best-effort, "" on failure)."""
+        try:
+            token = await self._resolve_token()
+            async with httpx.AsyncClient(timeout=30) as client:
+                resp = await client.get(
+                    f"{_GITHUB_API_URL}/repos/{owner}/{repo}/commits/{sha}",
+                    headers={
+                        "Authorization": f"token {token}",
+                        "Accept": "application/vnd.github.v3+json",
+                    },
+                )
+                resp.raise_for_status()
+                return str((resp.json().get("commit") or {}).get("message") or "")
+        except Exception as exc:
+            logger.warning("Could not read commit %s in %s/%s: %s", sha[:8], owner, repo, exc)
+            return ""
+
     async def get_file_history(
         self,
         pr_info: PRInfo,
