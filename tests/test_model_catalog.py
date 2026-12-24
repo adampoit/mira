@@ -28,6 +28,9 @@ class TestActiveBackend:
     def test_codex_cli_provider(self):
         assert active_backend(LLMConfig(provider="codex-cli")) == "codex-cli"
 
+    def test_pi_provider(self):
+        assert active_backend(LLMConfig(provider="pi")) == "pi"
+
     def test_generic_endpoint(self):
         assert (
             active_backend(LLMConfig(base_url="http://localhost:11434/v1")) == "openai-compatible"

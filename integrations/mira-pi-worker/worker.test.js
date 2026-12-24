@@ -118,3 +118,15 @@ for (const [model, thinking, effort] of [
     }
   });
 }
+
+test("worker lists the models it supports", () => {
+  const worker = fileURLToPath(new URL("worker.js", import.meta.url));
+  const child = spawnSync(process.execPath, [worker, "--list-models"], {
+    encoding: "utf8",
+    timeout: 10_000,
+  });
+  assert.ifError(child.error);
+  assert.equal(child.status, 0, child.stderr);
+  const ids = JSON.parse(child.stdout).map(({ id }) => id);
+  assert.ok(ids.includes("hy4") && ids.includes("hy4-flash"));
+});

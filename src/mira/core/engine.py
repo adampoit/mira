@@ -842,10 +842,10 @@ class ReviewEngine:
 
         assert self.provider is not None
 
-        repository_providers = [self.llm]
-        if self.indexing_llm is not self.llm:
-            repository_providers.append(self.indexing_llm)
-        for llm in repository_providers:
+        repository_providers = {
+            id(llm): llm for llm in (self.llm, self.indexing_llm, self.security_llm)
+        }
+        for llm in repository_providers.values():
             if isinstance(llm, RepositoryAwareProvider):
                 bind_result = llm.bind_repository(self.provider, pr_info)
                 if isawaitable(bind_result):

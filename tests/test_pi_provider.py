@@ -6,17 +6,21 @@ import json
 import os
 from pathlib import Path
 from typing import cast
-from unittest.mock import call, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from pydantic import ValidationError
 
-from mira.config import MiraConfig, ReviewConfig
+from mira.config import LLMConfig, MiraConfig, ReviewConfig
+from mira.core.passes import security_review_pass
+from mira.dashboard import model_catalog
+from mira.dashboard.models_config import llm_config_for
+from mira.llm import create_llm
 from mira.llm.base import NativeAgentLoopProvider, RepositoryAwareProvider
 from mira.llm.pi_provider import PiLLMProvider
 from mira.llm.review_factory import create_review_llms
 from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL, SUBMIT_WALKTHROUGH_TOOL
-from mira.models import PRInfo
+from mira.models import FileChangeType, FileDiff, PRInfo
 
 
 def _pi_provider() -> PiLLMProvider:
@@ -49,6 +53,8 @@ elif scenario == "timeout":
     time.sleep(30)
 elif scenario == "environment":
     print(json.dumps({"type": "done", "result": json.dumps(dict(os.environ))}), flush=True)
+elif scenario == "security":
+    print(json.dumps({"type": "done", "result": json.dumps({"comments": [], "summary": "ok"})}), flush=True)
 elif scenario == "request":
     print(json.dumps({"type": "done", "result": json.dumps(request)}), flush=True)
 elif scenario == "text":
@@ -356,28 +362,99 @@ def test_create_review_llms_uses_configured_pipeline_models() -> None:
 
 
 def test_create_review_llms_builds_pi_providers_from_resolved_models() -> None:
-    config = MiraConfig()
-    config.review.engine = "pi_agent"
-    review_config = config.llm.model_copy(
-        update={"model": "deepseek/deepseek-v4-pro", "reasoning_effort": "high"}
-    )
-    indexing_config = config.llm.model_copy(
-        update={"model": "deepseek/deepseek-v4-flash", "reasoning_effort": None}
+    config = MiraConfig.model_validate(
+        {
+            "llm": {
+                "provider": "pi",
+                "review_model": "hy4",
+                "indexing_model": "hy4-flash",
+                "review_reasoning_effort": "high",
+            }
+        }
     )
 
-    with patch(
-        "mira.dashboard.models_config.llm_config_for",
-        side_effect=[review_config, indexing_config],
+    with patch("mira.dashboard.api._app_db", None):
+        review_llm, indexing_llm = create_review_llms(config)
+
+    assert isinstance(review_llm, PiLLMProvider)
+    assert isinstance(indexing_llm, PiLLMProvider)
+    assert (review_llm.model, review_llm.thinking_level) == ("hy4", "high")
+    assert (indexing_llm.model, indexing_llm.thinking_level) == ("hy4-flash", "off")
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [{"llm": {"provider": "pi"}}, {"review": {"engine": "pi_agent"}}],
+    ids=["provider", "deprecated-engine"],
+)
+@pytest.mark.parametrize("purpose", ["review", "security", "indexing"])
+def test_every_model_tier_uses_pi_instead_of_http(
+    settings: dict[str, dict[str, str]], purpose: str
+) -> None:
+    config = MiraConfig.model_validate(settings)
+
+    with (
+        patch("mira.dashboard.api._app_db", None),
+        patch("mira.llm.provider.LLMProvider", side_effect=AssertionError("built HTTP client")),
     ):
-        review_llm, indexing_llm = cast(
-            tuple[PiLLMProvider, PiLLMProvider],
-            create_review_llms(config),
+        provider = create_llm(llm_config_for(purpose, config.llm))
+
+    assert isinstance(provider, PiLLMProvider)
+
+
+def test_pi_settings_come_from_llm_config() -> None:
+    provider = create_llm(
+        LLMConfig(
+            provider="pi", pi_command="/opt/worker", pi_timeout_seconds=5, pi_session_dir="/data"
+        )
+    )
+
+    assert isinstance(provider, PiLLMProvider)
+    assert provider.command == "/opt/worker"
+    assert provider.timeout_seconds == 5
+    assert provider.session_dir == "/data"
+
+
+@pytest.mark.asyncio
+async def test_security_pass_uses_pi_tool_loop(fake_worker: Path) -> None:
+    """Pi rejects Mira's read_file/grep_repo tools, so it must run its own loop."""
+    _ = (fake_worker.parent / "scenario").write_text("security")
+    file = FileDiff(path="src/app.py", change_type=FileChangeType.MODIFIED)
+    fallback = AsyncMock()
+
+    with patch("mira.core.passes.agentic_review_loop") as mira_loop:
+        result = await security_review_pass(
+            fallback,
+            [file],
+            [file],
+            security_llm=_pi_provider(),
+            agentic_executor_factory=lambda: object(),
         )
 
-    assert review_llm.model == "deepseek/deepseek-v4-pro"
-    assert review_llm.thinking_level == "high"
-    assert indexing_llm.model == "deepseek/deepseek-v4-flash"
-    assert indexing_llm.thinking_level == "off"
+    mira_loop.assert_not_called()
+    fallback.complete_with_tools.assert_not_called()
+    assert result.failures == []
+
+
+@pytest.mark.asyncio
+async def test_model_catalog_lists_pi_worker_models(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = tmp_path / "worker"
+    _ = worker.write_text(
+        '#!/bin/sh\n[ "$1" = --list-models ] || exit 1\n'
+        """echo '[{"id":"hy4","name":"Hy4"}]'\n"""
+    )
+    worker.chmod(0o755)
+    monkeypatch.setattr(model_catalog, "_cache", {})
+
+    catalog = await model_catalog.fetch_catalog(LLMConfig(provider="pi", pi_command=str(worker)))
+
+    assert catalog == [{"value": "hy4", "label": "Hy4"}]
+    assert model_catalog.build_options("pi", catalog, "review") == [
+        {"value": "hy4", "label": "Hy4", "recommended": False}
+    ]
+    assert model_catalog.build_options("pi", None, "review") == []
 
 
 def test_pi_capabilities_are_explicit() -> None:

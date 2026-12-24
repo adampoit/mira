@@ -195,17 +195,31 @@ filter:
 
 → Full schema and every key: [Configuration docs](https://docs.miracode.ai/configuration).
 
-### Pi agent reviews (opt-in)
+### Pi agent (opt-in)
 
-Set `review.engine: pi_agent` to execute each of Mira's existing LLM calls as an isolated Pi agent session. Mira still owns the review pipeline, parsing, filtering, and posting. The default `pipeline` engine has no Node.js or Pi dependency, and Pi failures never fall back silently to the native provider.
+Set `llm.provider: pi` to execute every Mira LLM call as an isolated Pi agent session, including the security pass, indexing, thread replies, and learning from merged PRs:
+
+```yaml
+llm:
+  provider: "pi"
+  model: "hy4"
+  indexing_model: "hy4-flash"
+  pi_timeout_seconds: 900 # optional
+```
+
+Mira still owns the review pipeline, parsing, filtering, and posting. Other providers have no Node.js or Pi dependency, and Pi failures never fall back to an HTTP provider.
+
+`review.engine: pi_agent` is a deprecated alias for `llm.provider: pi`. Like the other provider settings, both are deployment-only: a repository's `.mira.yaml` cannot change them, and `mira review --config` needs `--trust-execution-settings` to use them.
 
 The Docker image installs the worker automatically. For other deployments, use Node.js 22.19 or newer, run `npm ci --omit=dev` in `integrations/mira-pi-worker/`, and set `MIRA_PI_WORKER` to its `worker.js` path. The worker uses Pi's OpenCode Go provider and requires `OPENCODE_API_KEY`.
 
-Pi uses Mira's resolved review and indexing models (`llm.review_model` and `llm.indexing_model`, each falling back to `llm.model`). The selected model IDs must be in Pi's bundled OpenCode Go catalog; Mira removes the catalog provider prefix before looking them up. Pi 1.8.0 no longer lists `mimo-v2.5`. If you use it for indexing, update the config and any dashboard override to a supported model such as `hy4-flash` when upgrading. `llm.review_reasoning_effort` controls Pi's review thinking level, while indexing runs with thinking off.
+Pi uses Mira's resolved review, security, and indexing models (`llm.review_model`, `llm.security_model`, and `llm.indexing_model`). The selected model IDs must be in Pi's bundled OpenCode Go catalog; Mira removes the catalog provider prefix before looking them up. Pi 1.8.0 no longer lists `mimo-v2.5`. If you use it for indexing, update the config and any dashboard override to a supported model such as `hy4-flash` when upgrading. `llm.review_reasoning_effort` controls Pi's review and security thinking level, while indexing runs with thinking off.
 
-- `MIRA_PI_WORKER`: worker executable (default: `mira-pi-worker`)
-- `MIRA_PI_TIMEOUT_SECONDS`: per-pass timeout (default: `900`)
-- `MIRA_PI_SESSION_DIR`: persistent Pi session directory (defaults to temporary storage)
+Each setting can come from the config file or an environment variable; the config file wins:
+
+- `llm.pi_command` or `MIRA_PI_WORKER`: worker executable (default: `mira-pi-worker`)
+- `llm.pi_timeout_seconds` or `MIRA_PI_TIMEOUT_SECONDS`: per-call timeout (default: `900`)
+- `llm.pi_session_dir` or `MIRA_PI_SESSION_DIR`: persistent Pi session directory (defaults to temporary storage)
 
 ## Development
 

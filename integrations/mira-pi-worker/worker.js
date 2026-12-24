@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import process from "node:process";
 import { Type } from "typebox";
 import {
@@ -11,6 +13,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 
+const PI_PROVIDER = "opencode-go";
 const pending = new Map();
 let nextRequestId = 1;
 let configured = false;
@@ -134,7 +137,21 @@ function promptFromMessages(messages) {
     .join("\n\n");
 }
 
+async function listModels() {
+  const modelRuntime = await ModelRuntime.create({
+    authPath: join(tmpdir(), `mira-pi-models-${process.pid}`, "auth.json"),
+    modelsPath: null,
+    refreshOnCreate: false,
+  });
+  const models = modelRuntime.getModels(PI_PROVIDER);
+  process.stdout.write(
+    `${JSON.stringify(models.map(({ id, name }) => ({ id, name })))}\n`,
+  );
+  process.stdin.pause();
+}
+
 async function main() {
+  if (process.argv.includes("--list-models")) return listModels();
   const config = await configPromise;
   let submittedResult;
   const tools = config.tools.map((spec) => {
@@ -174,12 +191,12 @@ async function main() {
   });
   if (process.env.OPENCODE_API_KEY)
     await modelRuntime.setRuntimeApiKey(
-      "opencode-go",
+      PI_PROVIDER,
       process.env.OPENCODE_API_KEY,
     );
   const modelId = config.model.split("/").at(-1);
-  const model = modelRuntime.getModel("opencode-go", modelId);
-  if (!model) throw new Error(`Pi model not found: opencode-go/${modelId}`);
+  const model = modelRuntime.getModel(PI_PROVIDER, modelId);
+  if (!model) throw new Error(`Pi model not found: ${PI_PROVIDER}/${modelId}`);
 
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: true },

@@ -10,6 +10,7 @@ to the backend-filtered registry when the fetch fails.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from collections import defaultdict
@@ -35,6 +36,8 @@ def active_backend(config: LLMConfig) -> str:
         return "bedrock"
     if config.provider in {"codex-cli", "codex_cli", "codex"}:
         return "codex-cli"
+    if config.provider == "pi":
+        return "pi"
     profile = profiles.resolve(config.base_url)
     return "openrouter" if profile.get("name") == "openrouter" else "openai-compatible"
 
@@ -90,6 +93,32 @@ def _fetch_bedrock_sync(config: LLMConfig) -> list[dict]:
     return out
 
 
+async def _fetch_pi(config: LLMConfig) -> list[dict]:
+    """List the models bundled with the Pi worker.
+
+    OpenCode's live catalog can include models the installed worker rejects.
+    """
+    from mira.llm.pi_provider import worker_command, worker_environment
+
+    process = await asyncio.create_subprocess_exec(
+        worker_command(config.pi_command),
+        "--list-models",
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        env=worker_environment(),
+    )
+    try:
+        stdout, _ = await asyncio.wait_for(process.communicate(), timeout=10)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    if process.returncode != 0:
+        raise RuntimeError(f"Pi worker exited with status {process.returncode}")
+    return [{"value": m["id"], "label": m["name"]} for m in json.loads(stdout)]
+
+
 async def fetch_catalog(config: LLMConfig) -> list[dict] | None:
     """Live ``[{value, label}]`` list for the active backend, or None if
     unavailable (no network, no boto3, no credentials, ...).
@@ -103,6 +132,8 @@ async def fetch_catalog(config: LLMConfig) -> list[dict] | None:
         cache_key = f"bedrock:{config.region}:{config.aws_profile or ''}"
     elif backend == "codex-cli":
         return None
+    elif backend == "pi":
+        cache_key = f"pi:{config.pi_command or ''}"
     else:
         cache_key = config.base_url
 
@@ -121,6 +152,8 @@ async def fetch_catalog(config: LLMConfig) -> list[dict] | None:
         try:
             if backend == "bedrock":
                 models = await asyncio.to_thread(_fetch_bedrock_sync, config)
+            elif backend == "pi":
+                models = await _fetch_pi(config)
             elif backend == "openrouter":
                 models = await _fetch_openai_style(config, tools_only=True)
             else:
@@ -140,7 +173,9 @@ def build_options(backend: str, dynamic: list[dict] | None, purpose: str) -> lis
     purposes. On a generic endpoint only its own list is trustworthy — registry
     ids are OpenRouter-style — so the registry is used there only as fallback.
     """
-    if backend == "openai-compatible" and dynamic is not None:
+    if backend == "pi" and dynamic is None:
+        return []
+    if backend in {"openai-compatible", "pi"} and dynamic is not None:
         options = [{**d, "recommended": False} for d in dynamic]
         options.sort(key=lambda m: m["label"].lower())
         return options
