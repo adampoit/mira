@@ -1101,6 +1101,13 @@ class GitHubProvider(BaseProvider):
         except Exception as e:
             raise ProviderError(f"Failed to remove label: {e}") from e
 
+    async def get_repo_snapshot(self, pr_info: PRInfo, ref: str) -> dict[str, str] | None:
+        """Download the source at a ref using a freshly resolved token."""
+        from mira.platforms.fetch import GitHubRepoFetcher
+
+        fetcher = GitHubRepoFetcher(await self._resolve_token(), _GITHUB_API_URL)
+        return await fetcher.repo_tarball(pr_info.owner, pr_info.repo, ref)
+
     async def get_repo_tree(self, pr_info: PRInfo, ref: str) -> list[str]:
         """List every blob (file) path in the repo at a given ref.
 
