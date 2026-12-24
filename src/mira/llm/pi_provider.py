@@ -145,6 +145,7 @@ _SKIP_GREP_FILES = {"package-lock.json", "pipfile.lock", "yarn.lock"}
 _SNAPSHOT_CACHE: WeakKeyDictionary[object, dict[tuple[str, str, str], dict[str, str] | None]] = (
     WeakKeyDictionary()
 )
+_SNAPSHOT_LOCKS: WeakKeyDictionary[object, asyncio.Lock] = WeakKeyDictionary()
 
 
 def _grep_candidate(path: str) -> bool:
@@ -686,11 +687,29 @@ class PiLLMProvider:
         key = (pr_info.owner, pr_info.repo, pr_info.head_sha)
         try:
             cache = _SNAPSHOT_CACHE.setdefault(provider, {})
+            lock = _SNAPSHOT_LOCKS.setdefault(provider, asyncio.Lock())
         except TypeError:
+            return await self._fetch_snapshot(provider, pr_info)
+        # The review and security passes search at the same time; share one download.
+        async with lock:
+            if key not in cache:
+                cache[key] = await self._fetch_snapshot(provider, pr_info)
+            return cache[key]
+
+    @staticmethod
+    async def _fetch_snapshot(
+        provider: SnapshotRepositoryProvider, pr_info: PRInfo
+    ) -> dict[str, str] | None:
+        try:
             return await provider.get_repo_snapshot(pr_info, pr_info.head_sha)
-        if key not in cache:
-            cache[key] = await provider.get_repo_snapshot(pr_info, pr_info.head_sha)
-        return cache[key]
+        except Exception as exc:
+            logger.warning(
+                "Repository snapshot failed for %s/%s; searching a limited number of files: %s",
+                pr_info.owner,
+                pr_info.repo,
+                exc,
+            )
+            return None
 
     async def _grep(self, params: JsonObject) -> str:
         pattern = _string_parameter(params, "pattern")

@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
+import io
 import json
 import os
+import tarfile
 from pathlib import Path
 from typing import cast
 from unittest.mock import AsyncMock, call, patch
 
+import httpx
 import pytest
 from pydantic import ValidationError
 
@@ -21,6 +25,7 @@ from mira.llm.pi_provider import PiLLMProvider
 from mira.llm.review_factory import create_review_llms
 from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL, SUBMIT_WALKTHROUGH_TOOL
 from mira.models import FileChangeType, FileDiff, PRInfo
+from mira.providers.github import GitHubProvider
 
 
 def _pi_provider() -> PiLLMProvider:
@@ -331,6 +336,67 @@ async def test_pi_grep_has_a_file_budget_and_skips_vendor_paths(fake_worker: Pat
 
     assert "scanned 15 files" in result
     assert repository.read_paths == [f"src/file_{index}.py" for index in range(15)]
+
+
+def _repository_archive(files: dict[str, str]) -> bytes:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        for path, content in files.items():
+            data = content.encode()
+            member = tarfile.TarInfo(f"owner-repo-head123/{path}")
+            member.size = len(data)
+            archive.addfile(member, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_searches_share_one_github_archive(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[httpx.Request] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        await asyncio.sleep(0.01)
+        return httpx.Response(200, content=_repository_archive({"src/app.py": "a\nneedle"}))
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "mira.platforms.fetch.httpx.AsyncClient",
+        lambda **kwargs: client(transport=httpx.MockTransport(respond), **kwargs),
+    )
+    tokens = AsyncMock(return_value="fresh-token")
+    repository = GitHubProvider(tokens)
+    monkeypatch.setattr(repository, "get_repo_tree", AsyncMock(return_value=["src/app.py"]))
+    pr_info = PRInfo("", "", "main", "feature", "", 1, "owner", "repo", "head123")
+    providers = [_pi_provider(), _pi_provider()]
+    for provider in providers:
+        await provider.bind_repository(repository, pr_info)
+
+    results = await asyncio.gather(
+        *(p._execute_repository_tool("grep", {"pattern": "needle"}) for p in providers)
+    )
+
+    assert results == ["src/app.py:2:needle"] * 2
+    assert len(requests) == 1
+    assert requests[0].url.path == "/repos/owner/repo/tarball/head123"
+    assert requests[0].headers["Authorization"] == "Bearer fresh-token"
+
+
+@pytest.mark.asyncio
+async def test_search_reads_files_when_snapshot_fails(caplog: pytest.LogCaptureFixture) -> None:
+    repository = AsyncMock(spec=GitHubProvider)
+    repository.get_repo_tree.return_value = ["src/app.py"]
+    repository.get_repo_snapshot.side_effect = RuntimeError("archive unavailable")
+    repository.get_file_content.return_value = "needle"
+    pr_info = PRInfo("", "", "main", "feature", "", 1, "owner", "repo", "head123")
+    provider = _pi_provider()
+    await provider.bind_repository(repository, pr_info)
+
+    result = await provider._execute_repository_tool("grep", {"pattern": "needle"})
+
+    assert result == "src/app.py:1:needle"
+    assert "archive unavailable" in caplog.text
 
 
 def test_create_review_llms_uses_configured_pipeline_models() -> None:
