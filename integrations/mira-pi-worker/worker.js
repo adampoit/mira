@@ -28,6 +28,10 @@ const REPOSITORY_METHODS = new Set(["read", "grep", "find", "ls"]);
 const MAX_SUBMISSION_NUDGES = 2;
 const MAX_TRACE_VALUE_CHARS = 20000;
 
+function workerError(code, message) {
+  return Object.assign(new Error(message), { code });
+}
+
 function traceValue(value) {
   if (value === undefined) return null;
   if (typeof value === "string")
@@ -196,7 +200,11 @@ async function main() {
     );
   const modelId = config.model.split("/").at(-1);
   const model = modelRuntime.getModel(PI_PROVIDER, modelId);
-  if (!model) throw new Error(`Pi model not found: ${PI_PROVIDER}/${modelId}`);
+  if (!model)
+    throw workerError(
+      "model_not_found",
+      `Pi model not found: ${PI_PROVIDER}/${modelId}`,
+    );
 
   const settingsManager = SettingsManager.inMemory({
     compaction: { enabled: true },
@@ -304,10 +312,22 @@ async function main() {
     }
   });
 
+  // Pi records a failed model request as a message instead of rejecting.
+  const throwProviderError = () => {
+    if (submittedResult !== undefined) return;
+    const last = session.messages.findLast(({ role }) => role === "assistant");
+    if (last?.stopReason === "error")
+      throw workerError(
+        "provider_error",
+        last.errorMessage || "Unknown provider error",
+      );
+  };
+
   try {
     await session.prompt(promptFromMessages(config.messages || []), {
       expandPromptTemplates: false,
     });
+    throwProviderError();
     for (
       let attempt = 0;
       submittedResult === undefined && attempt < MAX_SUBMISSION_NUDGES;
@@ -317,9 +337,11 @@ async function main() {
         `Finish the requested work by calling ${config.result_tool}.`,
         { expandPromptTemplates: false },
       );
+      throwProviderError();
     }
     if (submittedResult === undefined)
-      throw new Error(
+      throw workerError(
+        "no_submission",
         `Pi pass finished without an accepted ${config.result_tool} call`,
       );
     flush(true);
@@ -346,6 +368,7 @@ async function main() {
 main().catch((error) => {
   send({
     type: "error",
+    code: error?.code,
     error: error instanceof Error ? error.message : String(error),
   });
   process.stdin.pause();
