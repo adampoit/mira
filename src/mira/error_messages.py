@@ -137,6 +137,39 @@ LLM_ERROR_MESSAGES: dict[str, ErrorMessage] = {
         full="Codex CLI response did not contain a JSON object: {excerpt}",
         safe="Codex CLI response did not contain a JSON object",
     ),
+    # Pi provider errors
+    "pi_start_failed": ErrorMessage(
+        full="Unable to start Pi worker {command!r}: {error}",
+        safe="Unable to start the Pi worker — check llm.pi_command or MIRA_PI_WORKER",
+    ),
+    "pi_timeout": ErrorMessage(
+        full="Pi worker timed out after {seconds:g} seconds",
+        safe="Pi worker timed out",
+    ),
+    "pi_worker_failed": ErrorMessage(
+        full="Pi worker failed: {error}",
+        safe="Pi worker failed",
+    ),
+    "pi_worker_exited": ErrorMessage(
+        full="Pi worker exited without a result{detail}",
+        safe="Pi worker exited without a result",
+    ),
+    "pi_protocol_error": ErrorMessage(
+        full="Pi worker sent an invalid response: {error}",
+        safe="Pi worker sent an invalid response",
+    ),
+    "pi_model_not_found": ErrorMessage(
+        full="{error}",
+        safe="The configured model is not available in Pi",
+    ),
+    "pi_provider_error": ErrorMessage(
+        full="Pi's model provider request failed: {error}",
+        safe="Pi's model provider request failed ({status})",
+    ),
+    "pi_no_submission": ErrorMessage(
+        full="{error}",
+        safe="Pi finished without submitting a result",
+    ),
 }
 
 

@@ -14,11 +14,13 @@ from unittest.mock import AsyncMock, call, patch
 import httpx
 import pytest
 from pydantic import ValidationError
+from tenacity import wait_none
 
 from mira.config import LLMConfig, MiraConfig, ReviewConfig
 from mira.core.passes import security_review_pass
 from mira.dashboard import model_catalog
 from mira.dashboard.models_config import llm_config_for
+from mira.exceptions import LLMError, NonRetriableLLMError
 from mira.llm import create_llm
 from mira.llm.base import NativeAgentLoopProvider, RepositoryAwareProvider
 from mira.llm.pi_provider import PiLLMProvider
@@ -49,8 +51,27 @@ request = json.loads(sys.stdin.readline())
 root = os.path.dirname(__file__)
 scenario_file = os.path.join(root, "scenario")
 scenario = open(scenario_file).read() if os.path.exists(scenario_file) else "success"
+with open(os.path.join(root, "attempts"), "a") as attempts:
+    attempts.write("x")
+attempt = os.path.getsize(os.path.join(root, "attempts"))
 if scenario == "error":
     print(json.dumps({"type": "error", "error": "worker exploded"}), flush=True)
+elif scenario == "flaky" and attempt == 1:
+    print(json.dumps({"type": "error", "code": "no_submission", "error": "no submit_review call"}), flush=True)
+elif scenario.startswith("provider:"):
+    print(json.dumps({"type": "error", "code": "provider_error", "error": scenario[9:]}), flush=True)
+elif scenario == "model":
+    print(json.dumps({"type": "error", "code": "model_not_found", "error": "Pi model not found: x"}), flush=True)
+elif scenario == "crash":
+    print("secret stack trace", file=sys.stderr, flush=True)
+    sys.exit(1)
+elif scenario == "large":
+    print(json.dumps({"type": "done", "result": "x" * 200_000}), flush=True)
+elif scenario == "child":
+    import subprocess
+    child = subprocess.Popen(["sleep", "30"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    open(os.path.join(root, "child.pid"), "w").write(str(child.pid))
+    print(json.dumps({"type": "done", "result": "{}"}), flush=True)
 elif scenario == "malformed":
     print("{not-json", flush=True)
 elif scenario == "timeout":
@@ -97,7 +118,12 @@ else:
     worker.chmod(0o755)
     monkeypatch.setenv("MIRA_PI_WORKER", str(worker))
     monkeypatch.setenv("MIRA_PI_SESSION_DIR", str(tmp_path / "sessions"))
+    monkeypatch.setattr("mira.llm.pi_provider._RETRY_WAIT", wait_none())
     return worker
+
+
+def _attempts(worker: Path) -> int:
+    return (worker.parent / "attempts").stat().st_size
 
 
 @pytest.mark.asyncio
@@ -231,8 +257,91 @@ async def test_pi_worker_protocol_failures_are_explicit(
 ) -> None:
     _ = (fake_worker.parent / "scenario").write_text(scenario)
 
-    with pytest.raises(RuntimeError, match=message):
+    with pytest.raises(LLMError, match=message):
         _ = await _pi_provider().review([{"role": "user", "content": "review"}])
+
+    assert _attempts(fake_worker) == 2
+
+
+@pytest.mark.asyncio
+async def test_pi_retries_once_without_reporting_a_failed_agent(fake_worker: Path) -> None:
+    _ = (fake_worker.parent / "scenario").write_text("flaky")
+    provider = _pi_provider()
+    events: list[str] = []
+    provider.set_trace_sink(lambda event_type, detail, data: events.append(event_type))
+
+    result = await provider.review([{"role": "user", "content": "review"}])
+
+    assert json.loads(result) == {"summary": "ok"}
+    assert _attempts(fake_worker) == 2
+    assert events.count("agent_start") == 2
+    assert events.count("retry") == 1
+    assert "error" not in events
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("scenario", "attempts", "safe_message"),
+    [
+        (
+            "provider:OpenAI API error (401): key sk-secret expired",
+            1,
+            "Pi's model provider request failed (HTTP 401)",
+        ),
+        ("provider:410: model gone", 1, "Pi's model provider request failed (HTTP 410)"),
+        ("provider:429: slow down", 2, "Pi's model provider request failed (HTTP 429)"),
+        ("provider:503: unavailable", 2, "Pi's model provider request failed (HTTP 503)"),
+        ("provider:socket closed", 2, "Pi's model provider request failed (no HTTP status)"),
+        ("model", 1, "The configured model is not available in Pi"),
+        ("crash", 2, "Pi worker exited without a result"),
+    ],
+)
+async def test_pi_retries_only_failures_that_can_recover(
+    fake_worker: Path, scenario: str, attempts: int, safe_message: str
+) -> None:
+    _ = (fake_worker.parent / "scenario").write_text(scenario)
+
+    with pytest.raises(LLMError) as error:
+        _ = await _pi_provider().review([{"role": "user", "content": "review"}])
+
+    assert _attempts(fake_worker) == attempts
+    assert error.value.safe_message == safe_message
+
+
+@pytest.mark.asyncio
+async def test_missing_pi_worker_is_not_retried() -> None:
+    provider = PiLLMProvider("hy4", "off", command="/missing/worker")
+
+    with pytest.raises(NonRetriableLLMError, match="Unable to start Pi worker"):
+        _ = await provider.review([{"role": "user", "content": "review"}])
+
+
+@pytest.mark.asyncio
+async def test_pi_accepts_submissions_larger_than_the_default_line_limit(
+    fake_worker: Path,
+) -> None:
+    _ = (fake_worker.parent / "scenario").write_text("large")
+
+    result = await _pi_provider().review([{"role": "user", "content": "review"}])
+
+    assert len(result) == 200_000
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != "posix", reason="process groups are POSIX-only")
+async def test_pi_kills_processes_left_by_the_worker(fake_worker: Path) -> None:
+    _ = (fake_worker.parent / "scenario").write_text("child")
+
+    _ = await _pi_provider().review([{"role": "user", "content": "review"}])
+
+    pid = int((fake_worker.parent / "child.pid").read_text())
+    for _ in range(100):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return
+        await asyncio.sleep(0.02)
+    pytest.fail("worker child is still running")
 
 
 @pytest.mark.asyncio
@@ -243,7 +352,7 @@ async def test_pi_worker_timeout_cleans_up_process(
     _ = (fake_worker.parent / "scenario").write_text("timeout")
     monkeypatch.setenv("MIRA_PI_TIMEOUT_SECONDS", "0.5")
 
-    with pytest.raises(RuntimeError, match="timed out"):
+    with pytest.raises(LLMError, match="timed out"):
         _ = await _pi_provider().review([{"role": "user", "content": "review"}])
 
     pid = int(pid_file.read_text())

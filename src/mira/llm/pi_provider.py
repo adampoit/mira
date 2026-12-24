@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import re
+import signal
 import tempfile
 import time
 from collections.abc import Callable, Mapping
@@ -18,6 +19,9 @@ from pathlib import Path
 from typing import ClassVar, TypeAlias, cast
 from weakref import WeakKeyDictionary
 
+from tenacity import AsyncRetrying, retry_if_exception, stop_after_attempt, wait_exponential
+
+from mira.exceptions import ConfigError, LLMError, NonRetriableLLMError
 from mira.llm.base import RepositoryProvider, SnapshotRepositoryProvider
 from mira.llm.tool_schemas import SUBMIT_REVIEW_TOOL, SUBMIT_WALKTHROUGH_TOOL
 from mira.models import PRInfo
@@ -29,6 +33,55 @@ JsonObject: TypeAlias = dict[str, JsonValue]
 PiTraceSink: TypeAlias = Callable[[str, str, Mapping[str, object]], None]
 
 _MAX_TRACE_VALUE_CHARS = 20_000
+_MAX_ATTEMPTS = 2
+_RETRY_WAIT = wait_exponential(multiplier=1, min=1, max=5)
+# A submission is one protocol line and can exceed asyncio's 64 KiB default.
+_MAX_PROTOCOL_LINE_BYTES = 16 * 1024 * 1024
+_RETRIABLE_CLIENT_STATUSES = {408, 409, 425, 429}
+
+
+def _is_retriable(exc: BaseException) -> bool:
+    return isinstance(exc, LLMError) and not isinstance(exc, NonRetriableLLMError)
+
+
+def _worker_error(message: JsonObject) -> LLMError:
+    """Translate the worker's error message into Mira's error catalog."""
+    error = str(message.get("error") or "unknown error")
+    code = message.get("code")
+    if code == "no_submission":
+        return LLMError("pi_no_submission", error=error)
+    if code == "model_not_found":
+        return NonRetriableLLMError("pi_model_not_found", error=error)
+    if code == "provider_error":
+        # Pi formats these as "403: ..." or "OpenAI API error (401): ...".
+        match = re.search(r"(?:^|\()([45]\d{2})\)?:", error)
+        status = int(match.group(1)) if match else None
+        permanent = status is not None and status < 500 and status not in _RETRIABLE_CLIENT_STATUSES
+        error_type = NonRetriableLLMError if permanent else LLMError
+        return error_type(
+            "pi_provider_error",
+            error=error,
+            status=f"HTTP {status}" if status else "no HTTP status",
+        )
+    return LLMError("pi_worker_failed", error=error)
+
+
+async def _terminate_process_tree(process: asyncio.subprocess.Process) -> None:
+    """Kill the worker and anything it started, even if the worker already exited."""
+    if os.name == "posix":
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        except PermissionError:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+    elif process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    if process.returncode is None:
+        _ = await process.wait()
 
 
 def _trace_text(value: object) -> str:
@@ -310,9 +363,9 @@ class PiLLMProvider:
         try:
             payload = json.loads(result)
         except json.JSONDecodeError as exc:
-            raise RuntimeError("Pi worker returned malformed text submission JSON") from exc
+            raise LLMError("pi_protocol_error", error="malformed text submission") from exc
         if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
-            raise RuntimeError("Pi worker returned an invalid text submission")
+            raise LLMError("pi_protocol_error", error="invalid text submission")
         return cast(str, payload["content"])
 
     async def complete_with_tools(
@@ -385,15 +438,30 @@ class PiLLMProvider:
         return result_tools[0]
 
     async def _run(self, messages: list, result_tool: dict) -> str:
+        async for attempt in AsyncRetrying(
+            stop=stop_after_attempt(_MAX_ATTEMPTS),
+            wait=_RETRY_WAIT,
+            retry=retry_if_exception(_is_retriable),
+            reraise=True,
+        ):
+            with attempt:
+                return await self._run_once(
+                    messages,
+                    result_tool,
+                    can_retry=attempt.retry_state.attempt_number < _MAX_ATTEMPTS,
+                )
+        raise AssertionError("unreachable")
+
+    async def _run_once(self, messages: list, result_tool: dict, *, can_retry: bool) -> str:
         worker = worker_command(self.command)
         timeout = self.timeout_seconds
         if timeout is None:
             try:
                 timeout = float(os.environ.get("MIRA_PI_TIMEOUT_SECONDS", "900"))
             except ValueError as exc:
-                raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be a number") from exc
+                raise ConfigError("MIRA_PI_TIMEOUT_SECONDS must be a number") from exc
             if timeout <= 0:
-                raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be greater than zero")
+                raise ConfigError("MIRA_PI_TIMEOUT_SECONDS must be greater than zero")
 
         function = result_tool.get("function")
         if not isinstance(function, dict) or not isinstance(function.get("name"), str):
@@ -428,11 +496,13 @@ class PiLLMProvider:
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                     env=worker_environment(),
+                    limit=_MAX_PROTOCOL_LINE_BYTES,
+                    start_new_session=os.name == "posix",
                 )
             except OSError as exc:
-                detail = f"Unable to start Pi worker {worker!r}: {exc}"
-                self._trace("error", detail, trace_base)
-                raise RuntimeError(detail) from exc
+                failure = NonRetriableLLMError("pi_start_failed", command=worker, error=exc)
+                self._trace("error", str(failure), trace_base)
+                raise failure from exc
 
             stdin = process.stdin
             stdout = process.stdout
@@ -461,8 +531,6 @@ class PiLLMProvider:
                 "model": self.model,
                 "thinking_level": self.thinking_level,
             }
-            stdin.write((json.dumps(request) + "\n").encode())
-            await stdin.drain()
 
             async def consume() -> JsonValue:
                 while line := await stdout.readline():
@@ -470,8 +538,8 @@ class PiLLMProvider:
                         message = _parse_json_object(line)
                     except (json.JSONDecodeError, TypeError) as exc:
                         excerpt = line.decode(errors="replace").strip()[:300]
-                        raise RuntimeError(
-                            f"Pi worker emitted malformed protocol JSON: {excerpt!r}"
+                        raise LLMError(
+                            "pi_protocol_error", error=f"malformed protocol JSON: {excerpt!r}"
                         ) from exc
                     kind = message.get("type")
                     if kind == "tool_request":
@@ -488,7 +556,7 @@ class PiLLMProvider:
                             usage.get("output", usage.get("output_tokens"))
                         )
                         if "result" not in message:
-                            raise RuntimeError("Pi worker completed without a result")
+                            raise LLMError("pi_protocol_error", error="completed without a result")
                         result = message["result"]
                         duration_ms = round((time.monotonic() - started_at) * 1000)
                         trace_data = {
@@ -505,7 +573,7 @@ class PiLLMProvider:
                         )
                         return result
                     elif kind == "error":
-                        raise RuntimeError(str(message.get("error") or "Pi worker failed"))
+                        raise _worker_error(message)
                     elif kind == "thinking_delta":
                         delta = message.get("delta")
                         if isinstance(delta, str) and delta:
@@ -573,31 +641,44 @@ class PiLLMProvider:
                             },
                         )
                     else:
-                        raise RuntimeError(f"Pi worker emitted unknown protocol message: {kind!r}")
+                        raise LLMError(
+                            "pi_protocol_error", error=f"unknown protocol message: {kind!r}"
+                        )
+                _ = await asyncio.wait({stderr_task}, timeout=1)
                 stderr_text = b"".join(stderr_chunks).decode(errors="replace").strip()
                 detail = f": {stderr_text}" if stderr_text else ""
-                raise RuntimeError(f"Pi worker exited without a result{detail}")
+                raise LLMError("pi_worker_exited", detail=detail)
+
+            async def exchange() -> JsonValue:
+                # If the worker exits early, its output explains why better than a pipe error.
+                with contextlib.suppress(ConnectionError):
+                    stdin.write((json.dumps(request) + "\n").encode())
+                    await stdin.drain()
+                return await consume()
 
             try:
                 try:
-                    result = await asyncio.wait_for(consume(), timeout=timeout)
+                    result = await asyncio.wait_for(exchange(), timeout=timeout)
                 except TimeoutError as exc:
-                    raise RuntimeError(f"Pi worker timed out after {timeout:g} seconds") from exc
-                _ = await asyncio.wait_for(process.wait(), timeout=10)
+                    raise LLMError("pi_timeout", seconds=timeout) from exc
                 if not isinstance(result, str):
-                    raise RuntimeError("Pi worker returned a non-string submission")
+                    raise LLMError("pi_protocol_error", error="non-string submission")
+                # The result is complete, so a worker that hangs on exit is not a failure.
+                with contextlib.suppress(TimeoutError):
+                    _ = await asyncio.wait_for(process.wait(), timeout=10)
                 return result
             except asyncio.CancelledError:
                 self._trace("error", "Pi worker cancelled.", {**trace_base, "cancelled": True})
                 raise
             except Exception as exc:
-                self._trace("error", str(exc) or type(exc).__name__, trace_base)
+                self._trace(
+                    "retry" if can_retry and _is_retriable(exc) else "error",
+                    str(exc) or type(exc).__name__,
+                    trace_base,
+                )
                 raise
             finally:
-                if process.returncode is None:
-                    process.kill()
-                    with contextlib.suppress(ProcessLookupError):
-                        _ = await process.wait()
+                await _terminate_process_tree(process)
                 _ = stderr_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await stderr_task
@@ -626,8 +707,9 @@ class PiLLMProvider:
                 "id": message.get("id"),
                 "error": str(exc),
             }
-        stdin.write((json.dumps(response) + "\n").encode())
-        await stdin.drain()
+        with contextlib.suppress(ConnectionError):
+            stdin.write((json.dumps(response) + "\n").encode())
+            await stdin.drain()
 
     async def _execute_repository_tool(self, method: str, params: JsonObject) -> str:
         if method == "read":

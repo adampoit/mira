@@ -215,6 +215,8 @@ The Docker image installs the worker automatically. For other deployments, use N
 
 Pi uses Mira's resolved review, security, and indexing models (`llm.review_model`, `llm.security_model`, and `llm.indexing_model`). The selected model IDs must be in Pi's bundled OpenCode Go catalog; Mira removes the catalog provider prefix before looking them up. Pi 1.8.0 no longer lists `mimo-v2.5`. If you use it for indexing, update the config and any dashboard override to a supported model such as `hy4-flash` when upgrading. `llm.review_reasoning_effort` controls Pi's review and security thinking level, while indexing runs with thinking off.
 
+Mira retries a failed Pi call once, like Codex. It doesn't retry errors that would fail again, such as an expired API key, an unknown model, or a missing worker. The timeout applies to each attempt.
+
 Each setting can come from the config file or an environment variable; the config file wins:
 
 - `llm.pi_command` or `MIRA_PI_WORKER`: worker executable (default: `mira-pi-worker`)

@@ -130,3 +130,59 @@ test("worker lists the models it supports", () => {
   const ids = JSON.parse(child.stdout).map(({ id }) => id);
   assert.ok(ids.includes("hy4") && ids.includes("hy4-flash"));
 });
+
+for (const [name, status, code, message] of [
+  ["provider errors", 401, "provider_error", /401.*key expired/s],
+  ["missing submissions", 200, "no_submission", /submit_result/],
+]) {
+  test(`worker reports ${name}`, () => {
+    const cwd = mkdtempSync(join(tmpdir(), "mira-pi-test-"));
+    try {
+      const mock = `globalThis.fetch = async () => {
+        if (${status} !== 200)
+          return new Response(JSON.stringify({ error: { message: "key expired" } }), {
+            status: ${status}, headers: { "Content-Type": "application/json" },
+          });
+        const chunk = { id: "x", object: "chat.completion.chunk", created: 0, model: "hy4",
+          choices: [{ index: 0, delta: { role: "assistant", content: "done" }, finish_reason: "stop" }] };
+        return new Response("data: " + JSON.stringify(chunk) + "\\n\\ndata: [DONE]\\n\\n", {
+          headers: { "Content-Type": "text/event-stream" },
+        });
+      }`;
+      const input = {
+        type: "start",
+        model: "hy4",
+        thinking_level: "off",
+        cwd,
+        session_dir: join(cwd, "sessions"),
+        agent_dir: join(cwd, "agent"),
+        messages: [{ role: "user", content: "Submit the test result." }],
+        result_tool: "submit_result",
+        tools: [{ function: { name: "submit_result" } }],
+      };
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--import",
+          `data:text/javascript,${encodeURIComponent(mock)}`,
+          fileURLToPath(new URL("worker.js", import.meta.url)),
+        ],
+        {
+          cwd,
+          env: { ...process.env, OPENCODE_API_KEY: "test-key" },
+          input: `${JSON.stringify(input)}\n`,
+          encoding: "utf8",
+          timeout: 20_000,
+        },
+      );
+      assert.ifError(child.error);
+      assert.equal(child.status, 1, child.stderr);
+      const last = JSON.parse(child.stdout.trim().split("\n").at(-1));
+      assert.equal(last.type, "error");
+      assert.equal(last.code, code);
+      assert.match(last.error, message);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  });
+}
