@@ -27,6 +27,12 @@ llm:
   # region: "us-east-1"
   # aws_profile: "my-profile"  # optional, uses default AWS credential chain if omitted
 
+  # ── Pi agent configuration (deployment-only; uncomment to use) ──
+  # provider: "pi"
+  # model: "hy4"
+  # indexing_model: "hy4-flash"
+  # pi_timeout_seconds: 900
+
   # Retry and timeout configuration (defaults: 3 attempts, 120s timeout, 2-30s backoff)
   # Increase for flex-tier models or proxied endpoints under load
   # max_retries: 3
@@ -103,8 +109,6 @@ commands:
   # reject: {}
 
 review:
-  # Review backend: "pipeline" (default) or the opt-in "pi_agent" worker.
-  engine: "pipeline"
   # Lines of context around hunks
   context_lines: 3
   # Maximum diff size in characters

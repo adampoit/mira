@@ -21,7 +21,7 @@ from mira.config import load_config
 from mira.dashboard.models_config import llm_config_for
 from mira.exceptions import ResponseParseError, StructuredOutputError
 from mira.llm import create_llm
-from mira.llm.base import LLMProviderProtocol
+from mira.llm.base import LLMProviderProtocol, NativeAgentLoopProvider
 from mira.llm.prompts.review import (
     build_dependency_review_prompt,
     build_security_review_prompt,
@@ -643,7 +643,8 @@ async def _security_scan_once(
     """Run the security scan on a single chunk of files.
 
     When ``executor`` is given, the agentic tool-use loop runs first on the
-    security-tier provider. Whether it bails or raises, the one-shot strict
+    security-tier provider, unless that provider owns its own tool loop.
+    Whether it bails or raises, the one-shot strict
     call below is the floor; the existing ``except`` path then retries on
     ``fallback_llm``. A total failure is returned as metadata so the main
     review can surface a security-incomplete notice without failing itself.
@@ -652,7 +653,7 @@ async def _security_scan_once(
     raw = ""
     hops: int | None = None
     loop_error = ""
-    if executor is not None:
+    if executor is not None and not isinstance(sec_llm, NativeAgentLoopProvider):
         try:
             result = _agentic_result(
                 await agentic_review_loop(sec_llm, messages, executor, max_hops=max_hops)

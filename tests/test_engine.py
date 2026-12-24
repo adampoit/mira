@@ -163,6 +163,28 @@ def mock_provider(sample_diff_text: str) -> AsyncMock:
 
 class TestReviewEngine:
     @pytest.mark.asyncio
+    async def test_security_provider_gets_repository_access(
+        self, mock_llm: LLMProvider, mock_provider: AsyncMock
+    ):
+        from mira.llm.pi_provider import PiLLMProvider
+
+        security_llm = MagicMock(spec=PiLLMProvider, owns_agentic_loop=True)
+        security_llm.count_tokens.return_value = 100
+        security_llm.complete_with_tools.return_value = '{"comments": [], "summary": ""}'
+        engine = ReviewEngine(
+            config=MiraConfig(),
+            llm=mock_llm,
+            provider=mock_provider,
+            security_llm=security_llm,
+        )
+
+        await engine.review_pr("https://github.com/test/repo/pull/1")
+
+        security_llm.bind_repository.assert_awaited_once()
+        security_llm.complete_with_tools.assert_awaited()
+        security_llm.complete_agentic.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_review_diff(self, mock_llm: LLMProvider, sample_diff_text: str):
         engine = ReviewEngine(config=MiraConfig(), llm=mock_llm)
         result = await engine.review_diff(sample_diff_text)

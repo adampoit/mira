@@ -12,7 +12,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 
 import yaml
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from mira.exceptions import ConfigError
 
@@ -94,6 +94,11 @@ class LLMConfig(BaseModel):
     codex_home: str | None = None
     codex_sandbox: Literal["read-only"] = "read-only"
     codex_timeout_seconds: int = Field(default=900, gt=0)
+    # Pi provider settings. Unset values fall back to MIRA_PI_WORKER,
+    # MIRA_PI_TIMEOUT_SECONDS, and MIRA_PI_SESSION_DIR, then built-in defaults.
+    pi_command: str | None = None
+    pi_timeout_seconds: float | None = Field(default=None, gt=0)
+    pi_session_dir: str | None = None
 
     @field_validator("base_url")
     @classmethod
@@ -215,6 +220,7 @@ class OverlapConfig(BaseModel):
 
 
 class ReviewConfig(BaseModel):
+    # Deprecated: "pi_agent" is an alias for `llm.provider: pi`.
     engine: Literal["pipeline", "pi_agent"] = "pipeline"
     context_lines: int = Field(default=3, ge=0)
     # Total diff size cap. Above this, the diff is *not* truncated arbitrarily —
@@ -383,6 +389,15 @@ class MiraConfig(BaseModel):
     provider: ProviderConfig = Field(default_factory=ProviderConfig)
     database: DatabaseConfig = Field(default_factory=DatabaseConfig)
 
+    @model_validator(mode="after")
+    def _apply_deprecated_pi_engine(self) -> MiraConfig:
+        # Provider selection only reads `llm.provider`, so callers that receive
+        # just the LLM config cannot miss the old setting.
+        if self.review.engine == "pi_agent":
+            self.llm = self.llm.model_copy(update={"provider": "pi"})
+            self.review = self.review.model_copy(update={"engine": "pipeline"})
+        return self
+
 
 def find_config_file(start_dir: Path | None = None) -> Path | None:
     """Walk up from start_dir looking for `.mira.yaml` (or legacy `.mira.yaml`)."""
@@ -416,6 +431,9 @@ _DEPLOYMENT_ONLY_LLM_KEYS = frozenset(
         "codex_home",
         "codex_sandbox",
         "codex_timeout_seconds",
+        "pi_command",
+        "pi_timeout_seconds",
+        "pi_session_dir",
     }
 )
 
@@ -429,6 +447,10 @@ def _strip_deployment_only_settings(overlay: dict[str, Any]) -> dict[str, Any]:
         for key in _DEPLOYMENT_ONLY_LLM_KEYS:
             cleaned_llm.pop(key, None)
         cleaned["llm"] = cleaned_llm
+    review = cleaned.get("review")
+    if isinstance(review, dict):
+        # The deprecated engine setting selects the provider.
+        cleaned["review"] = {key: value for key, value in review.items() if key != "engine"}
     # Command authorization is deployment-controlled: a repository must not
     # be able to widen its own command allowlist.
     cleaned.pop("commands", None)
@@ -446,6 +468,9 @@ def set_global_defaults(config_path: Path | str) -> MiraConfig:
     if not path.is_file():
         raise ConfigError(f"Config file not found: {path}")
     _global_defaults = _load_yaml(path)
+    review = _global_defaults.get("review")
+    if isinstance(review, dict) and review.get("engine") == "pi_agent":
+        logger.warning("review.engine: pi_agent is deprecated; set llm.provider: pi instead")
     # Validate eagerly so a malformed file fails server boot, not first review.
     return load_config()
 

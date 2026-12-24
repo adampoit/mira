@@ -21,6 +21,17 @@ def create_llm(config: LLMConfig) -> LLMProviderProtocol:
 
         return CodexCLIProvider(config)
 
+    if config.provider == "pi":
+        from mira.llm.pi_provider import PiLLMProvider
+
+        return PiLLMProvider(
+            model=config.model,
+            thinking_level=config.reasoning_effort or "off",
+            command=config.pi_command,
+            timeout_seconds=config.pi_timeout_seconds,
+            session_dir=config.pi_session_dir,
+        )
+
     if config.api_style == "responses":
         from mira.llm.responses import ResponsesProvider
 

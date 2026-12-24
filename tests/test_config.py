@@ -254,6 +254,31 @@ class TestGlobalDefaults:
         assert config.llm.codex_sandbox == "read-only"
         assert config.llm.codex_timeout_seconds == 900
 
+    def test_repo_config_cannot_select_or_reconfigure_pi(self, tmp_path: Path):
+        repo_file = tmp_path / ".mira.yaml"
+        repo_file.write_text(
+            "llm:\n  provider: pi\n  pi_command: ./repo-worker\n  pi_timeout_seconds: 1\n"
+            "  pi_session_dir: ./sessions\nreview:\n  engine: pi_agent\n  context_lines: 7\n"
+        )
+
+        config = load_config(repo_file)
+
+        assert config.llm.provider == "openai"
+        assert config.llm.pi_command is None
+        assert config.llm.pi_timeout_seconds is None
+        assert config.llm.pi_session_dir is None
+        assert config.review.context_lines == 7
+
+    def test_repo_config_cannot_disable_deprecated_pi_engine(self, tmp_path: Path):
+        global_file = tmp_path / "mira.yaml"
+        global_file.write_text("llm:\n  provider: openai\nreview:\n  engine: pi_agent\n")
+        set_global_defaults(global_file)
+        repo_file = tmp_path / "repo" / ".mira.yaml"
+        repo_file.parent.mkdir()
+        repo_file.write_text("review:\n  engine: pipeline\n")
+
+        assert load_config(repo_file).llm.provider == "pi"
+
     def test_repo_config_cannot_override_command_policy(self, tmp_path: Path):
         global_file = tmp_path / "mira.yaml"
         global_file.write_text(

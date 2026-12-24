@@ -91,7 +91,11 @@ def _usage_count(value: JsonValue | None) -> int:
         return 0
 
 
-def _worker_environment() -> dict[str, str]:
+def worker_command(configured: str | None = None) -> str:
+    return configured or os.environ.get("MIRA_PI_WORKER", "mira-pi-worker")
+
+
+def worker_environment() -> dict[str, str]:
     environment = {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": os.environ.get("HOME", str(Path.home())),
@@ -237,11 +241,23 @@ class PiLLMProvider:
 
     supports_json_mode: ClassVar[bool] = True
     supports_tool_calling: ClassVar[bool] = True
+    supports_temperature: ClassVar[bool] = False
     owns_agentic_loop = True
 
-    def __init__(self, model: str, thinking_level: str) -> None:
+    def __init__(
+        self,
+        model: str,
+        thinking_level: str,
+        *,
+        command: str | None = None,
+        timeout_seconds: float | None = None,
+        session_dir: str | None = None,
+    ) -> None:
         self.model = model
         self.thinking_level = thinking_level
+        self.command = command
+        self.timeout_seconds = timeout_seconds
+        self.session_dir = session_dir
         self.total_prompt_tokens = 0
         self.total_completion_tokens = 0
         self._repository_provider: RepositoryProvider | None = None
@@ -303,8 +319,8 @@ class PiLLMProvider:
         messages: list[dict[str, str]],
         tools: list[dict],
         temperature: float | None = None,
-        max_tokens: int | None = None,
         force_tool: str | None = None,
+        max_tokens: int | None = None,
     ) -> str:
         del temperature, max_tokens
         if force_tool is not None:
@@ -368,13 +384,15 @@ class PiLLMProvider:
         return result_tools[0]
 
     async def _run(self, messages: list, result_tool: dict) -> str:
-        worker = os.environ.get("MIRA_PI_WORKER", "mira-pi-worker")
-        try:
-            timeout = float(os.environ.get("MIRA_PI_TIMEOUT_SECONDS", "900"))
-        except ValueError as exc:
-            raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be a number") from exc
-        if timeout <= 0:
-            raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be greater than zero")
+        worker = worker_command(self.command)
+        timeout = self.timeout_seconds
+        if timeout is None:
+            try:
+                timeout = float(os.environ.get("MIRA_PI_TIMEOUT_SECONDS", "900"))
+            except ValueError as exc:
+                raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be a number") from exc
+            if timeout <= 0:
+                raise RuntimeError("MIRA_PI_TIMEOUT_SECONDS must be greater than zero")
 
         function = result_tool.get("function")
         if not isinstance(function, dict) or not isinstance(function.get("name"), str):
@@ -395,7 +413,8 @@ class PiLLMProvider:
         )
         with tempfile.TemporaryDirectory(prefix="mira-pi-") as workdir:
             session_root = Path(
-                os.environ.get("MIRA_PI_SESSION_DIR", str(Path(workdir) / "sessions"))
+                self.session_dir
+                or os.environ.get("MIRA_PI_SESSION_DIR", str(Path(workdir) / "sessions"))
             )
             session_dir = session_root / f"{result_tool_name}-{os.urandom(6).hex()}"
             agent_dir = Path(workdir) / "agent"
@@ -407,7 +426,7 @@ class PiLLMProvider:
                     stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
-                    env=_worker_environment(),
+                    env=worker_environment(),
                 )
             except OSError as exc:
                 detail = f"Unable to start Pi worker {worker!r}: {exc}"

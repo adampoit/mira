@@ -149,7 +149,7 @@ def main() -> None:
 @click.option(
     "--trust-execution-settings",
     is_flag=True,
-    help="Operator-only: allow --config to set Codex command, auth home, sandbox, and timeout",
+    help="Operator-only: allow --config to select the LLM provider and its Codex or Pi execution settings",
 )
 @click.option(
     "--no-walkthrough",

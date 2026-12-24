@@ -17,17 +17,4 @@ def create_review_llms(
 
     review_config = llm_config_for("review", config.llm)
     indexing_config = llm_config_for("indexing", config.llm)
-    if config.review.engine == "pi_agent":
-        from mira.llm.pi_provider import PiLLMProvider
-
-        return (
-            PiLLMProvider(
-                model=review_config.model,
-                thinking_level=review_config.reasoning_effort or "off",
-            ),
-            PiLLMProvider(
-                model=indexing_config.model,
-                thinking_level=indexing_config.reasoning_effort or "off",
-            ),
-        )
     return create_llm(review_config), create_llm(indexing_config)
