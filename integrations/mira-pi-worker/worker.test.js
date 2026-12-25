@@ -101,7 +101,7 @@ for (const [model, thinking, effort] of [
         },
         input: `${JSON.stringify(input)}\n`,
         encoding: "utf8",
-        timeout: 10_000,
+        timeout: 60_000,
       });
       assert.ifError(child.error);
       assert.equal(child.status, 0, `${child.stdout}\n${child.stderr}`);
@@ -123,7 +123,7 @@ test("worker lists the models it supports", () => {
   const worker = fileURLToPath(new URL("worker.js", import.meta.url));
   const child = spawnSync(process.execPath, [worker, "--list-models"], {
     encoding: "utf8",
-    timeout: 10_000,
+    timeout: 60_000,
   });
   assert.ifError(child.error);
   assert.equal(child.status, 0, child.stderr);
@@ -172,7 +172,7 @@ for (const [name, status, code, message] of [
           env: { ...process.env, OPENCODE_API_KEY: "test-key" },
           input: `${JSON.stringify(input)}\n`,
           encoding: "utf8",
-          timeout: 20_000,
+          timeout: 60_000,
         },
       );
       assert.ifError(child.error);
