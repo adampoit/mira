@@ -370,8 +370,23 @@ _CHANGE_TYPE_MAP: dict[str, FileChangeType] = {
 }
 
 
+# Every other response field is text, which may itself be valid JSON: a comment
+# on a JSON file quotes JSON in ``existing_code`` and ``suggestion``.
+_STRUCTURED_FIELDS = frozenset(
+    {
+        "comments",
+        "key_issues",
+        "metadata",
+        "change_groups",
+        "files",
+        "effort",
+        "confidence_score",
+    }
+)
+
+
 def _unstring_nested_json(data: dict) -> dict:
-    """Recursively parse string values that are valid JSON objects/arrays.
+    """Recursively parse structured fields that arrive as JSON strings.
 
     Some models (via tool calling) double-encode nested objects as JSON
     strings — for example returning the ``comments`` array as
@@ -381,7 +396,7 @@ def _unstring_nested_json(data: dict) -> dict:
     """
     result = {}
     for key, value in data.items():
-        if isinstance(value, str):
+        if key in _STRUCTURED_FIELDS and isinstance(value, str):
             stripped = value.strip()
             if stripped.startswith(("[", "{")):
                 parsed = _try_load_json(stripped)

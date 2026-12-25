@@ -70,6 +70,30 @@ class TestParseLLMResponse:
         assert result.comments == []
         assert result.summary == ""
 
+    @pytest.mark.parametrize("double_encoded", [False, True])
+    def test_keeps_json_in_text_fields(self, double_encoded: bool):
+        """A comment on a JSON file quotes JSON, which must stay text."""
+        code = '{\n  "automerge": true\n}'
+        comment = {
+            "path": "renovate.json",
+            "line": 18,
+            "title": "Automerge",
+            "body": '["body"]',
+            "existing_code": code,
+            "suggestion": '{"automerge": false}',
+            "agent_prompt": "[]",
+        }
+        comments = json.dumps([comment]) if double_encoded else [comment]
+
+        result = parse_llm_response(json.dumps({"comments": comments, "summary": "{}"}))
+
+        parsed = result.comments[0]
+        assert parsed.existing_code == code
+        assert parsed.suggestion == '{"automerge": false}'
+        assert parsed.body == '["body"]'
+        assert parsed.agent_prompt == "[]"
+        assert result.summary == "{}"
+
     def test_parses_double_encoded_comments_array(self):
         """Haiku occasionally returns ``comments`` as a stringified JSON
         array — sometimes pretty-printed with raw newlines that strict
