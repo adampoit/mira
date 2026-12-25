@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Updates only Pi. It targets Pi's patch lane because Patchlane rebuilds main from the lanes",
+  "extends": ["config:recommended"],
+  "forkProcessing": "enabled",
+  "baseBranchPatterns": ["patch/pi-agent-backend"],
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "labels": ["automation"],
+  "enabledManagers": ["npm"],
+  "includePaths": ["integrations/mira-pi-worker/**"],
+  "packageRules": [
+    {
+      "matchPackageNames": ["!@earendil-works/pi-*"],
+      "enabled": false
+    },
+    {
+      "description": "Update Pi as soon as it is released. Squash because Patchlane lanes must stay linear",
+      "matchPackageNames": ["@earendil-works/pi-*"],
+      "groupName": "Pi",
+      "schedule": ["at any time"],
+      "minimumReleaseAge": null,
+      "automerge": true,
+      "platformAutomerge": false,
+      "automergeStrategy": "squash",
+      "assignees": ["adampoit"]
+    }
+  ]
+}
