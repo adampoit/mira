@@ -46,6 +46,25 @@ jobs:
       - name: Test
         run: uv run pytest tests/ -v --ignore=tests/evals --ignore=tests/test_integration.py
 
+  pi-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: integrations/mira-pi-worker
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Test
+        run: node --test worker.test.js
+
   ui:
     runs-on: ubuntu-latest
     defaults:
