@@ -1,5 +1,6 @@
 {
   buildNpmPackage,
+  importNpmLock,
   lib,
   makeWrapper,
   nodejs,
@@ -10,8 +11,9 @@ buildNpmPackage {
   version = "0.1.0";
   inherit src;
 
-  npmDepsHash = "sha256-ogWTdxhDci40/+Lwp3lzUiPJg5nHRcx8IVWAhpDI5c8=";
-  npmDepsFetcherVersion = 2;
+  # Uses the lockfile's own hashes, so Renovate can update it without Nix.
+  npmDeps = importNpmLock {npmRoot = src;};
+  npmConfigHook = importNpmLock.npmConfigHook;
   dontNpmBuild = true;
   nativeBuildInputs = [makeWrapper];
 
