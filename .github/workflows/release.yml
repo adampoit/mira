@@ -1,12 +1,10 @@
 name: Release
 
+# Every promoted main revision ships. Dispatch by hand only to retry one.
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      revision:
-        description: Full commit SHA of the promoted main revision to publish.
-        required: true
-        type: string
 
 defaults:
   run:
@@ -20,12 +18,10 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
-      - name: Require the requested main revision
-        env:
-          EXPECTED_REVISION: ${{ inputs.revision }}
+      - name: Require main
         run: |
-          if [[ $GITHUB_REF != refs/heads/main || $GITHUB_SHA != "$EXPECTED_REVISION" ]]; then
-            echo '::error::Dispatch from main with its current full commit SHA.'
+          if [[ $GITHUB_REF != refs/heads/main ]]; then
+            echo '::error::Only main can be released.'
             exit 1
           fi
 
@@ -96,7 +92,7 @@ jobs:
         run: |
           current_main=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
           if [[ $current_main != "$GITHUB_SHA" ]]; then
-            echo '::error::main changed while the release ran. Dispatch a new release.'
-            exit 1
+            echo '::notice::main changed while the release ran. The release for the newer revision publishes instead.'
+            exit 0
           fi
           bash .github/scripts/publish-stable-image.sh mira:release "ghcr.io/${GITHUB_REPOSITORY,,}:stable"
