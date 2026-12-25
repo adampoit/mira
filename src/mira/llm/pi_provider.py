@@ -229,7 +229,18 @@ _SUBMIT_JSON_TOOL: JsonObject = {
     "function": {
         "name": "submit_json_response",
         "description": "Submit the JSON object requested by the task instructions.",
-        "parameters": {"type": "object"},
+        # Some models submit {} when the schema declares no properties.
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "json": {
+                    "type": "string",
+                    "description": "The complete JSON object, serialized as a string.",
+                }
+            },
+            "required": ["json"],
+            "additionalProperties": False,
+        },
     },
 }
 
@@ -358,15 +369,14 @@ class PiLLMProvider:
             messages,
             _SUBMIT_JSON_TOOL if json_mode else _SUBMIT_TEXT_TOOL,
         )
-        if json_mode:
-            return result
+        field = "json" if json_mode else "content"
         try:
             payload = json.loads(result)
         except json.JSONDecodeError as exc:
             raise LLMError("pi_protocol_error", error="malformed text submission") from exc
-        if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
+        if not isinstance(payload, dict) or not isinstance(payload.get(field), str):
             raise LLMError("pi_protocol_error", error="invalid text submission")
-        return cast(str, payload["content"])
+        return cast(str, payload[field])
 
     async def complete_with_tools(
         self,

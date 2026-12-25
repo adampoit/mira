@@ -85,6 +85,10 @@ elif scenario == "request":
     print(json.dumps({"type": "done", "result": json.dumps(request)}), flush=True)
 elif scenario == "text":
     print(json.dumps({"type": "done", "result": json.dumps({"content": "plain response"})}), flush=True)
+elif scenario == "json":
+    schema = request["tools"][0]["function"]["parameters"]
+    submission = {name: '{"overlaps": []}' for name in schema.get("required", [])}
+    print(json.dumps({"type": "done", "result": json.dumps(submission)}), flush=True)
 elif scenario == "trace":
     print(json.dumps({"type": "thinking_delta", "delta": "Inspecting the diff."}), flush=True)
     print(json.dumps({"type": "text_delta", "delta": "I found a likely issue."}), flush=True)
@@ -217,6 +221,15 @@ async def test_pi_text_completion_uses_structured_submission(fake_worker: Path) 
     )
 
     assert result == "plain response"
+
+
+@pytest.mark.asyncio
+async def test_pi_json_completion_declares_the_field_it_reads(fake_worker: Path) -> None:
+    _ = (fake_worker.parent / "scenario").write_text("json")
+
+    result = await _pi_provider().complete([{"role": "user", "content": "Compare the PRs"}])
+
+    assert json.loads(result) == {"overlaps": []}
 
 
 @pytest.mark.asyncio
