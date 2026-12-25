@@ -5,6 +5,7 @@ baseBranch: main
 syncBranch: sync/integration
 patchRefs:
   - patch/local-dev
+  - patch/json-text-fields
   - patch/github-check-runs
   - patch/pi-agent-backend
   - patch/review-traces
